@@ -92,6 +92,9 @@ export async function launch() {
       };
       return {
         eval: evaluate,
+        /** Native pointer input for browser interaction checks (including pointer capture). */
+        mouse: (type, x, y, { button = 'none', buttons = 0, clickCount = 0 } = {}) =>
+          send('Input.dispatchMouseEvent', { type, x, y, button, buttons, clickCount }, sessionId),
         /** Fix the viewport to exactly width x height CSS px at 1:1 device scale. */
         viewport: (width, height) => send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false }, sessionId),
         /** PNG (default) or JPEG screenshot of the viewport as a Buffer. */

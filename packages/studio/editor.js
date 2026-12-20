@@ -112,7 +112,7 @@ export function createEditor(o) {
       bar.append(h('div', { class: 'playhead' }));
       const up = h('button', { class: 'mini', title: 'Move track up (draws above)', disabled: ti === 0, onclick: () => moveTrack(track.id, +1) }, '▲');
       const down = h('button', { class: 'mini', title: 'Move track down', disabled: ti === ownTracks.length - 1, onclick: () => moveTrack(track.id, -1) }, '▼');
-      const name = h('span', { class: 'tname', title: 'Double-click to rename', ondblclick: () => renameTrack(track.id) }, track.id, h('small', {}, `${track.kind} · layer ${track.layer}`));
+      const name = h('span', { class: 'tname', title: `${track.id} · ${track.kind} · layer ${track.layer} — double-click to rename`, ondblclick: () => renameTrack(track.id) }, h('span', { class: 'track-title' }, track.id), h('small', {}, `${track.kind} · layer ${track.layer}`));
       const external = owner || clips.every(c => c.file);
       if (external) bar.dataset.external = 'true';
       inner.append(h('div', { class: `trow${owner ? ' component-child' : ''}` }, h('div', { class: 'tlabel', style: `padding-left:${8 + depth * 14}px` }, name, !external && h('span', { class: 'tbtns' }, up, down)), bar));

@@ -25,7 +25,7 @@
   </div>
 </header>
 <div class="layout">
-  <aside>
+  <aside id="source-pane">
     <div class="panelhead">
       <div class="tabs" role="tablist" aria-label="Left panel">
         <button role="tab" id="tab-source" aria-selected="true" aria-controls="editor">Source</button>
@@ -41,8 +41,10 @@
     <div id="problems" class="problems" hidden></div>
     <footer>Spaces for indentation · <kbd>⌘/Ctrl</kbd>+<kbd>Enter</kbd> compiles · Relative media paths resolve against the example folder, or use “Add media”. Drag from the Library tab onto the timeline.</footer>
   </aside>
+  <div id="source-divider" class="pane-divider" role="separator" tabindex="0" aria-label="Resize sidebar" aria-controls="source-pane" aria-orientation="vertical" title="Drag to resize sidebar · arrow keys to resize · double-click to reset"></div>
   <main>
-    <div class="panelhead"><h2>Preview</h2><label id="showname"></label></div>
+    <section id="preview-pane" class="preview-pane" aria-label="Preview pane">
+    <div class="panelhead"><div class="preview-heading"><button id="toggle-source" aria-expanded="true" aria-controls="source-pane" title="Collapse the source, live controls and library sidebar">Hide sidebar</button><h2>Preview</h2></div><label id="showname"></label></div>
     <div id="exdesc" class="exdesc" hidden></div>
     <div class="previewwrap"><div id="preview"></div></div>
     <div class="controls">
@@ -52,12 +54,17 @@
       <input type="range" id="seek" min="0" max="1" step=".01" value="0" aria-label="Seek" disabled>
       <span class="status" id="playstate">Stopped</span>
     </div>
+    </section>
+    <div id="preview-divider" class="pane-divider horizontal" role="separator" tabindex="0" aria-label="Resize preview and timeline" aria-controls="preview-pane timeline-pane" aria-orientation="horizontal" title="Drag to resize preview and timeline · arrow keys to resize · double-click to reset"></div>
+    <section id="timeline-pane" class="timeline-pane" aria-label="Timeline pane">
     <div class="panelhead"><h2>Timeline</h2><label id="summary"></label></div>
     <div class="tltools" id="tltools" role="toolbar" aria-label="Timeline tools"></div>
     <div class="tlwrap">
       <div class="timeline" id="timeline" aria-label="Timeline"></div>
+      <div id="inspector-divider" class="pane-divider" role="separator" tabindex="0" aria-label="Resize inspector" aria-controls="inspector" aria-orientation="vertical" title="Drag to resize inspector · arrow keys to resize · double-click to reset"></div>
       <div class="inspector" id="inspector" aria-label="Properties"></div>
     </div>
+    </section>
     <div class="detail" id="detail" title="What is visible at the playhead"></div>
   </main>
 </div>

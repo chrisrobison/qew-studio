@@ -286,6 +286,11 @@ Each displayed instance appears as a collapsed component clip. Click its arrow o
 
 The player resolves all includes before `ready`, then plays one flattened timeline with namespaced tracks and source-relative media. Missing or circular includes report filenames, lines and the include chain. Inline player source resolves includes against `baseUrl` or the document URL. Independent component clocks remain deferred.
 
+Studio panes resize by dragging the dividers beside the sidebar, between Preview and Timeline, and beside the inspector.
+Use **Hide sidebar / Show sidebar** to collapse or restore the left side. Sizes and sidebar visibility are saved in the browser.
+Focused dividers support arrow keys (Shift for larger steps); double-click a divider to reset its size. On narrow screens,
+the sidebar and inspector stack vertically. Timeline track labels stay on two lines, with long names truncated and full names available on hover.
+
 ## Keyframe animation
 
 ```qew

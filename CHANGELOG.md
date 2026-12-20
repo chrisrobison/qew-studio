@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+* **Resizable Studio workspace:** draggable, keyboard-accessible sidebar, preview/timeline and inspector dividers; collapsible sidebar with saved browser preferences and automatic reopening when revealing source. Preview scales to the available height and composition aspect ratio; narrow screens stack the panes. Wider, two-line timeline labels prevent track metadata from stretching lanes.
+
 * **Keyframe animation:** clip-local `animate position|scale|rotation|opacity` blocks, linear and quadratic ease-in/ease-out/ease-in-out interpolation, deterministic shared evaluation for playback, seeks, thumbnails, HTML and video output. Includes, sequence parameters and repeats retain local motion. Static scale/rotation options are also supported.
 * **Animation editing:** Studio inspector controls for keyframe time/value/easing, draggable and keyboard-accessible timeline diamonds, add/delete keys and curves, source-backed undo/redo, and exact curve timing preserved across trims/splits. Added the Motion graphics gallery example, highlighting and VS Code snippets.
 

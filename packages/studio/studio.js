@@ -10,6 +10,7 @@ import { buildHtml } from '../export/html.js';
 import { zip } from '../export/zip.js';
 import { renderStill as paintStill } from '../runtime/painter.js';
 import { renderVideo as browserRender, videoSupport } from '../runtime/video-render.js';
+import { setupPanes } from './panes.js';
 import { createEditor } from './editor.js';
 import { attachHighlight } from './highlight.js';
 import { createLibrary } from './library.js';
@@ -21,6 +22,7 @@ import { COMPONENTS, loadComponent, componentPackage } from './components.js';
 import { ProjectSources, componentView, sourceRelativePath } from './project.js';
 
 const $ = s => document.querySelector(s);
+const panes = setupPanes();
 const editor = $('#editor');
 attachHighlight(editor);
 let EXAMPLES = [{ file: 'first-qew.qew', title: 'first-qew' }]; // replaced by examples/index.json when it loads
@@ -52,6 +54,7 @@ function problems(list) {
   }));
 }
 function gotoLine(n) {
+  panes.showSource();
   const lines = editor.value.split('\n');
   const start = lines.slice(0, n - 1).join('\n').length + (n > 1 ? 1 : 0);
   editor.focus(); editor.setSelectionRange(start, start + (lines[n - 1]?.length ?? 0));
@@ -90,6 +93,7 @@ function compile(explicit = false) {
   loadPlayer();
   liveControls.setTimeline(timeline, liveValues());
   $('#live-count').textContent = Object.keys(timeline.variables ?? {}).length ? `(${Object.keys(timeline.variables).length})` : '';
+  $('#preview').style.setProperty('--preview-aspect', timeline.composition.width / timeline.composition.height);
   $('#showname').textContent = timeline.composition.title;
   const n = timeline.clips.length;
   $('#summary').textContent = `${n} clip${n === 1 ? '' : 's'} · ${timeline.tracks.length} tracks · ${num(timeline.composition.duration)}s · ${timeline.composition.width}×${timeline.composition.height}`;
