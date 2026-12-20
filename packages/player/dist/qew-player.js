@@ -29,8 +29,77 @@ function seconds(token, bpm = 85) {
 const isTime = t => /^\d+(?:\.\d+)?(?:ms|s|m|h|bars?)$/.test(String(t ?? ''));
 const clamp = (n, a, b) => Math.max(a, Math.min(b, n));
 
+// --- core/animation.js
+// Pure clip-local animation. Incoming-keyframe easing and endpoint holds make every seek
+// a function of time, with no accumulated transforms or browser animation clocks.
+
+const ANIMATABLE = ['position', 'scale', 'rotation', 'opacity'];
+const EASINGS = ['linear', 'ease-in', 'ease-out', 'ease-in-out'];
+const POSITION_ANCHORS = {
+  center: [50, 50, 'center'], top: [50, 0, 'center'], bottom: [50, 100, 'center'], left: [0, 50, 'left'], right: [100, 50, 'right'],
+  'top-left': [0, 0, 'left'], 'top-right': [100, 0, 'right'], 'bottom-left': [0, 100, 'left'], 'bottom-right': [100, 100, 'right'],
+};
+const NUMBER = /^-?(?:\d+\.?\d*|\.\d+)$/;
+const PERCENT = /^(-?(?:\d+\.?\d*|\.\d+))%$/;
+const isAnimationTime = token => typeof token === 'string' && isTime(token.replace(/^-/, ''));
+const animationSeconds = (token, bpm) => (token.startsWith('-') ? -1 : 1) * seconds(token.replace(/^-/, ''), bpm);
+
+/** Parse a resolved frame; references are resolved by the ordinary typed linker first. */
+function parseKeyframe(property, words, line) {
+  const size = property === 'position' ? 3 : 2;
+  if (!ANIMATABLE.includes(property)) fail(line, `cannot animate '${property}'`);
+  if (!isAnimationTime(words[0]) || words.length < size || words.length > size + 1) fail(line, `expected TIME ${property === 'position' ? 'X% Y%' : 'VALUE'} [EASING]`);
+  const easing = words[size] ?? 'linear';
+  if (!EASINGS.includes(easing)) fail(line, `expected ${EASINGS.join('|')} easing`);
+  let value;
+  if (property === 'position') {
+    const x = PERCENT.exec(words[1]), y = PERCENT.exec(words[2]);
+    if (!x || !y || !Number.isFinite(+x[1]) || !Number.isFinite(+y[1])) fail(line, 'animated position needs finite X% Y% coordinates');
+    value = { x: +x[1], y: +y[1] };
+  } else {
+    value = Number(words[1]);
+    if (!NUMBER.test(words[1]) || !Number.isFinite(value)) fail(line, `animated ${property} needs a finite number`);
+    if ((property === 'opacity' && (value < 0 || value > 1)) || (property === 'scale' && value < 0)) fail(line, `${property} must be ${property === 'opacity' ? 'between 0 and 1' : 'non-negative'}`);
+  }
+  return { time: words[0], value, easing, line };
+}
+function easeProgress(value, easing = 'linear') {
+  const t = Math.max(0, Math.min(1, value));
+  if (easing === 'ease-in') return t * t;
+  if (easing === 'ease-out') return 1 - (1 - t) ** 2;
+  if (easing === 'ease-in-out') return t < .5 ? 2 * t * t : 1 - 2 * (1 - t) ** 2;
+  return t;
+}
+function sampleKeyframes(frames, time) {
+  if (time <= frames[0].time) return frames[0].value;
+  for (let i = 1; i < frames.length; i++) {
+    const b = frames[i], a = frames[i - 1];
+    if (time > b.time) continue;
+    const progress = easeProgress((time - a.time) / (b.time - a.time), b.easing);
+    const mix = (x, y) => x + (y - x) * progress;
+    return typeof a.value === 'number' ? mix(a.value, b.value) : { x: mix(a.value.x, b.value.x), y: mix(a.value.y, b.value.y) };
+  }
+  return frames.at(-1).value;
+}
+function animatedProps(clip, localTime) {
+  if (!clip.animations?.length) return clip.props;
+  const props = { ...clip.props };
+  for (const animation of clip.animations) props[animation.property] = sampleKeyframes(animation.keyframes, localTime);
+  return props;
+}
+
+// Decimal literals keep tiny/sub-millisecond keys valid (the language does not use exponent notation).
+const decimalLiteral = value => {
+  const text = String(value); if (!text.includes('e')) return text;
+  const [mantissa, exponent] = text.split('e'), sign = mantissa.startsWith('-') ? '-' : '';
+  const unsigned = mantissa.replace(/^-/, ''), digits = unsigned.replace('.', '');
+  const point = (unsigned.includes('.') ? unsigned.indexOf('.') : unsigned.length) + Number(exponent);
+  return sign + (point <= 0 ? '0.' + '0'.repeat(-point) + digits : point >= digits.length ? digits + '0'.repeat(point - digits.length) : digits.slice(0,point) + '.' + digits.slice(point));
+};
+
 // --- core/evaluator.js
 // Qew Core: deterministic evaluation of a normalized timeline at time t. Pure; no state, no clock.
+
 
 const ramp = (x, d) => d > 0 ? clamp(x / d, 0, 1) : 1;
 
@@ -50,11 +119,11 @@ function level(clip, t) {
 }
 
 /** Opacity and volume of one clip at t. Assumes start <= t < end. */
-function clipLevels(clip, t) {
+function clipLevels(clip, t, props = animatedProps(clip, t - clip.start)) {
   const inT = clip.transitions.in, outT = clip.transitions.out;
   const gIn = inT ? ramp(t - clip.start, inT.duration) : 1;
   const gOut = outT ? ramp(clip.end - t, outT.duration) : 1;
-  const L = level(clip, t), p = clip.props, type = clip.type;
+  const L = level(clip, t), p = props, type = clip.type;
   // Visual crossfade: the outgoing clip stays opaque underneath while the incoming one fades in on top
   // (a true dissolve). Audio crossfade ramps both sides.
   const visOut = outT?.type === 'crossfade' ? 1 : gOut;
@@ -87,11 +156,14 @@ function evaluate(timeline, t, context = {}) {
     for (const c of timeline.clips) {
       if (c.start > time) break; // clips are sorted by start
       if (time >= c.end) continue;
-      const { opacity, volume } = clipLevels(c, time);
+      const props = animatedProps(c, time - c.start);
+      const { opacity, volume } = clipLevels(c, time, props);
+      const position = c.animations?.some(a => a.property === 'position') ? props.position : null;
+      const motion = position || props.scale != null || props.rotation != null ? { position, scale: props.scale ?? 1, rotation: props.rotation ?? 0 } : null;
       layers.push({
         id: c.id, name: c.name, line: c.line, track: c.track, type: c.type, source: c.source, text: c.bind ? boundText(c.bind, get) : c.text,
         start: c.start, end: c.end, localTime: time - c.start, remaining: c.end - time,
-        z: z.get(c.track), opacity, volume, props: c.props,
+        z: z.get(c.track), opacity, volume, props, ...(motion ? { motion } : {}),
       });
     }
     layers.sort((a, b) => a.z - b.z || a.start - b.start);
@@ -168,6 +240,7 @@ function withVariableValues(timeline, values = {}) {
 // --- core/parser.js
 // Qew Core: source text -> abstract syntax tree. Indentation-based, strict, line-numbered errors.
 
+
 // --- Lexer -------------------------------------------------------------------------------------
 // Tokens are "quoted strings" or whitespace-separated words. A `#` followed by whitespace (or end of
 // line) starts a comment; `#fff` is an ordinary word. `4 bars` / `500 ms` are merged into one token.
@@ -176,7 +249,7 @@ function lex(s) {
   const out = [];
   for (const [t] of s.matchAll(TOKEN)) {
     if (/^#(\s|$)/.test(t)) break;
-    if (/^(ms|s|m|h|bars?)$/.test(t) && /^\d+(?:\.\d+)?$/.test(out.at(-1) || '')) out[out.length - 1] += t;
+    if (/^(ms|s|m|h|bars?)$/.test(t) && /^-?\d+(?:\.\d+)?$/.test(out.at(-1) || '')) out[out.length - 1] += t;
     else out.push(t);
   }
   return out;
@@ -188,7 +261,7 @@ function lexSpans(s) {
     const t = m[0], start = m.index, end = start + t.length;
     if (/^#(\s|$)/.test(t)) break;
     const prev = out.at(-1);
-    if (/^(ms|s|m|h|bars?)$/.test(t) && prev && /^\d+(?:\.\d+)?$/.test(prev.text)) { prev.text += t; prev.end = end; }
+    if (/^(ms|s|m|h|bars?)$/.test(t) && prev && /^-?\d+(?:\.\d+)?$/.test(prev.text)) { prev.text += t; prev.end = end; }
     else out.push({ text: t, start, end });
   }
   return out;
@@ -274,11 +347,12 @@ const APPLIES = {
   volume: ['audio', 'video'], loop: ['audio', 'video'],
   fit: ['video', 'image'], width: ['video', 'image'], height: ['video', 'image'],
   size: ['text'], color: ['text'],
+  scale: ['video', 'image', 'text'], rotation: ['video', 'image', 'text'],
   position: ['video', 'image', 'text'], opacity: ['video', 'image', 'text'],
   from: ['audio', 'video'], rate: ['audio', 'video'], pan: ['audio'], curve: ['audio', 'video'],
   font: ['text'], weight: ['text'], italic: ['text'], outline: ['text'], scroll: ['text'],
 };
-const OPTIONS = new Set(['on', 'as', 'duration', 'volume', 'loop', 'fade', 'crossfade', 'position', 'size', 'width', 'height', 'color', 'opacity', 'fit', 'from', 'rate', 'pan', 'curve', 'font', 'weight', 'italic', 'outline', 'scroll', 'class']);
+const OPTIONS = new Set(['on', 'as', 'duration', 'volume', 'loop', 'fade', 'crossfade', 'position', 'size', 'width', 'height', 'color', 'opacity', 'fit', 'from', 'rate', 'pan', 'curve', 'font', 'weight', 'italic', 'outline', 'scroll', 'class', 'scale', 'rotation']);
 const CLASS_LIST = /^-?[A-Za-z_][\w-]*(?:\s+-?[A-Za-z_][\w-]*)*$/;
 
 function parseOptions(node, args, line) {
@@ -302,6 +376,11 @@ function parseOptions(node, args, line) {
         break;
       case 'duration': set('span', time(args[i++], line, w), 'duration'); break;
       case 'volume': set('volume', num(args[i++], line, w, 0, 1)); break;
+      case 'scale': case 'rotation': {
+        const value = num(args[i++], line, w, w === 'scale' ? 0 : -Infinity);
+        if (!Number.isFinite(value)) fail(line, `${w} needs a finite number`);
+        set(w, value); break;
+      }
       case 'opacity': set('opacity', num(args[i++], line, w, 0, 1)); break;
       case 'size': set('size', num(args[i++], line, w, 1)); break;
       case 'scroll': set('scroll', num(args[i++], line, w, 1)); break; // pixels per second, right to left
@@ -476,6 +555,23 @@ function parse(source, { module = false } = {}) {
       parent.items.push(str(words[0], line));
       continue;
     }
+    if (parent.type === 'animation') {
+      if (parent.frameIndent != null && indent !== parent.frameIndent) fail(line, 'keyframes must have the same indentation');
+      parent.frameIndent = indent;
+      const frame = { words, line };
+      if (!words.some(isRefToken)) parseKeyframe(parent.animation.property, words, line);
+      parent.animation.frames.push(frame);
+      continue;
+    }
+    if (parent.type === 'clip' && op === 'animate') {
+      if (parent.node.op === 'audio') fail(line, 'audio clips cannot have visual animations');
+      if (words.length !== 2 || !ANIMATABLE.includes(words[1])) fail(line, `expected animate ${ANIMATABLE.join('|')}`);
+      const node = parent.node; node.animations ??= [];
+      if (node.animations.some(a => a.property === words[1])) fail(line, `duplicate animation '${words[1]}'`);
+      const animation = { property: words[1], line, frames: [] }; node.animations.push(animation);
+      stack.push({ type: 'animation', animation, indent });
+      continue;
+    }
     if (parent.type === 'clip') { // property line: one or more options for the clip above
       if (!OPTIONS.has(op)) fail(line, `unknown property '${op}' for ${parent.node.op} (line ${parent.node.line})`);
       const had = parent.node.name, n = parent.node;
@@ -634,6 +730,7 @@ function parse(source, { module = false } = {}) {
 //   * `$ref` and `${ref}` substituted as *typed values in the token stream* (never as text before parsing),
 //   * runtime variables kept as bindings (`bind` templates) with their initial values listed in `variables`,
 //   * names, tracks, pools and media paths qualified by instance and by the file that declared them.
+
 
 
 
@@ -1016,10 +1113,28 @@ function finalizeClip(ctx, n, scope) {
     }));
     let rebuilt;
     try { rebuilt = buildClip(parts); } catch (err) { if (err instanceof QewError && !err.file && file) throw new QewError(err.line, err.detail, file); throw err; }
-    const keep = { parts: n.parts, file: n.file };
+    const keep = { parts: n.parts, file: n.file, ...(n.animations ? { animations: n.animations } : {}) };
     for (const k of Object.keys(n)) delete n[k];
     Object.assign(n, rebuilt, keep);
   }
+  if (n.animations) n.animations = n.animations.map(animation => {
+    if (!animation.frames.length) E(animation.line, 'an animation needs at least one keyframe', file);
+    if (animation.property === 'position' && n.scroll != null) E(animation.line, 'scroll and animated position cannot be combined', file);
+    const keyframes = animation.frames.map(frame => {
+      const words = frame.words.map(token => {
+        const ref = REF_TOKEN.exec(token);
+        if (!ref) return token;
+        const hit = lookup(ctx, scope, ref[1], frame.line, file);
+        if (!hit) E(frame.line, `undefined reference '${ref[1]}'`, file);
+        if (hit.kind === 'var') E(frame.line, 'animation keyframes need compile-time values, not runtime variables', file);
+        if (hit.value === null || !['number', 'string'].includes(typeof hit.value)) E(frame.line, 'keyframes need scalar numbers, percentages, times or easing names', file);
+        return typeof hit.value === 'number' ? decimalLiteral(hit.value) : hit.value;
+      });
+      try { return parseKeyframe(animation.property, words, frame.line); }
+      catch (err) { if (err instanceof QewError) throw new QewError(err.line, err.detail, file); throw err; }
+    });
+    return { property: animation.property, line: animation.line, keyframes };
+  });
   delete n.lazy;
   if (bind) n.bind = bind;
   if (scope.namePrefix && n.name) n.name = scope.namePrefix + n.name;
@@ -1031,6 +1146,7 @@ function finalizeClip(ctx, n, scope) {
 // --- core/compiler.js
 // Qew Core, stage 1: AST -> flat, time-resolved event list (repeats expanded, references resolved,
 // pool choices made). Stage 2 (timeline.js) turns events into the normalized timeline.
+
 
 
 
@@ -1134,6 +1250,14 @@ function compile(source, { seed = 'demo', horizon = source.duration, params } = 
         if (n.choose) item.source = pick(doc.pools[n.source], seed, id);
         if (n.op === 'text' && n.choose) { item.value = item.source; item.source = null; }
         for (const k of ['span', 'fadeIn', 'fadeOut', 'crossfade', 'from']) if (n[k] != null) item[k] = sec(n[k]);
+        if (n.animations) item.animations = n.animations.map(animation => {
+          const keyframes = animation.keyframes.map(frame => ({ ...frame, time: animationSeconds(frame.time, doc.bpm) }));
+          for (let i = 0; i < keyframes.length; i++) {
+            if (!Number.isFinite(keyframes[i].time)) fail(keyframes[i].line, 'keyframe time must be finite', n.file);
+            if (i && keyframes[i].time <= keyframes[i - 1].time) fail(keyframes[i].line, 'keyframe times must be strictly increasing', n.file);
+          }
+          return { ...animation, keyframes };
+        });
         item.kind = kindOf(item);
         item.track ??= DEFAULT_TRACK[item.kind];
       }
@@ -1261,7 +1385,7 @@ function buildTimeline(events, source) {
     const { e } = c, type = e.kind;
     const props = { ...DEFAULTS[type] };
     for (const k of Object.keys(props)) if (e[k] !== undefined) props[k] = e[k];
-    if (e.scroll != null) props.scroll = e.scroll;
+    for (const key of ['scroll', 'scale', 'rotation']) if (e[key] != null) props[key] = e[key];
     const clip = {
       id: e.id, line: e.line, track: c.track, type,
       source: type === 'text' ? null : e.source,
@@ -1273,6 +1397,7 @@ function buildTimeline(events, source) {
     };
     if (e.name) clip.name = e.name;
     if (e.class) { clip.class = e.class; clip.set = Object.keys(DEFAULTS[type]).filter(k => e[k] !== undefined); } // `set`: the properties the script gave explicitly; the rest are left to the stylesheet
+    if (e.animations) clip.animations = e.animations;
     if (e.bind) clip.bind = e.bind;
     if (e.file) clip.file = e.file;
     if (e.components) clip.components = e.components;
@@ -1479,10 +1604,8 @@ class WebAudioMixer {
 // into CSS, and the canvas painter (painter.js, used for file renders and thumbnails) turns the same spec into
 // rectangles and text runs, so both put the same thing in the same place.
 
-const ANCHORS = { // [x%, y%, text-align]
-  center: [50, 50, 'center'], top: [50, 0, 'center'], bottom: [50, 100, 'center'], left: [0, 50, 'left'], right: [100, 50, 'right'],
-  'top-left': [0, 0, 'left'], 'top-right': [100, 0, 'right'], 'bottom-left': [0, 100, 'left'], 'bottom-right': [100, 100, 'right'],
-};
+
+const ANCHORS = POSITION_ANCHORS;
 const TEXT_DEFAULTS = { size: 48, color: '#ffffff', weight: 700 };
 const TEXT = { lineHeight: 1.1, maxWidth: 0.9, fallback: 'system-ui, sans-serif', shadow: { x: 0, y: 2, blur: 14, color: 'rgba(0,0,0,.55)' } };
 const MARGIN = 0.03; // of the shorter side: where an edge anchor (0% or 100%) sits relative to the frame edge
@@ -1493,18 +1616,18 @@ const MARGIN = 0.03; // of the shorter side: where an edge anchor (0% or 100%) s
  *  - otherwise: { full: false, anchor: {x, y} px, origin: [x%, y%] (the point of the box that sits on the anchor),
  *                 width, height (px, null = automatic), fit, align }
  */
-function boxSpec(clip, { width: W, height: H }) {
+function boxSpec(clip, { width: W, height: H }, position = null) {
   const p = clip.props;
   const named = typeof p.position === 'string';
   const [ax, ay, align] = named ? ANCHORS[p.position] : [p.position.x, p.position.y, 'center'];
   if (clip.type !== 'text' && p.width == null && p.height == null) {
-    return { full: true, rect: { x: 0, y: 0, w: W, h: H }, fit: p.fit, objectPosition: named ? [ax, ay] : null };
+    return { full: true, rect: { x: position ? W * position.x / 100 - W / 2 : 0, y: position ? H * position.y / 100 - H / 2 : 0, w: W, h: H }, fit: p.fit, objectPosition: named ? [ax, ay] : null };
   }
   const m = Math.round(Math.min(W, H) * MARGIN);
   const inset = (pct, edge, size) => pct === 0 ? edge : pct === 100 ? size - edge : size * pct / 100;
   const dim = (v, size) => v == null ? null : /%$/.test(v) ? size * parseFloat(v) / 100 : Number(v);
   return {
-    full: false, anchor: { x: inset(ax, m, W), y: inset(ay, m, H) }, origin: [ax, ay], align,
+    full: false, anchor: position ? { x: W * position.x / 100, y: H * position.y / 100 } : { x: inset(ax, m, W), y: inset(ay, m, H) }, origin: [ax, ay], align,
     width: dim(p.width, W), height: dim(p.height, H), fit: p.fit,
   };
 }
@@ -1544,6 +1667,12 @@ const scrollX = (pxPerSecond, { width: W }, t) => W - pxPerSecond * t;
 
 /** Zero-specificity defaults for text clips that carry a class, so the stylesheet's own rules always win over them. */
 const textBaseCss = () => `:where(.qew-text){font-size:${TEXT_DEFAULTS.size}px;color:${TEXT_DEFAULTS.color};font-weight:${TEXT_DEFAULTS.weight};font-style:normal;font-family:${TEXT.fallback};text-shadow:${TEXT.shadow.x}px ${TEXT.shadow.y}px ${TEXT.shadow.blur}px ${TEXT.shadow.color}}`;
+
+/** Anchor used by both renderers for scale and rotation. Position animation never changes the box origin. */
+function transformPivot(spec, clip, composition, localTime) {
+  if (spec.full) return { x: spec.rect.x + spec.rect.w / 2, y: spec.rect.y + spec.rect.h / 2 };
+  return { x: clip.props.scroll ? scrollX(clip.props.scroll, composition, localTime) : spec.anchor.x, y: spec.anchor.y };
+}
 
 // --- runtime/player.js
 // Qew Web Runtime: plays a normalized Qew timeline with plain HTML5 elements.
@@ -1808,16 +1937,19 @@ class QewPlayer {
     return entry;
   }
 
-  _style(el, clip) {
-    const s = el.style, spec = boxSpec(clip, this.timeline.composition);
+  _style(el, clip, motion = {}, localTime = 0) {
+    const s = el.style, spec = boxSpec(clip, this.timeline.composition, motion.position);
     s.position = 'absolute'; s.pointerEvents = 'none'; s.margin = '0';
     if (spec.full) {
-      Object.assign(s, { left: '0', top: '0', width: '100%', height: '100%', objectFit: spec.fit });
+      Object.assign(s, { left: `${spec.rect.x}px`, top: `${spec.rect.y}px`, width: '100%', height: '100%', objectFit: spec.fit });
+      s.transformOrigin = '50% 50%'; s.transform = `rotate(${motion.rotation ?? clip.props.rotation ?? 0}deg) scale(${motion.scale ?? clip.props.scale ?? 1})`;
       if (spec.objectPosition) s.objectPosition = `${spec.objectPosition[0]}% ${spec.objectPosition[1]}%`;
       return;
     }
     s.left = `${spec.anchor.x}px`; s.top = `${spec.anchor.y}px`;
-    s.transform = `translate(${-spec.origin[0]}%, ${-spec.origin[1]}%)`; // anchor the element's own matching point
+    s.transformOrigin = `${spec.origin[0]}% ${spec.origin[1]}%`;
+    const transform = `rotate(${motion.rotation ?? clip.props.rotation ?? 0}deg) scale(${motion.scale ?? clip.props.scale ?? 1})`;
+    s.transform = `translate(${-spec.origin[0]}%, ${-spec.origin[1]}%) ${transform}`; // anchor the element's own matching point
     if (clip.type === 'text') {
       const t = textSpec(clip, this.timeline.composition);
       Object.assign(s, { fontSize: `${t.size}px`, color: t.color, textAlign: t.align, whiteSpace: t.scroll ? 'pre' : 'pre-wrap', width: 'max-content', maxWidth: t.scroll ? 'none' : `${t.maxWidth}px`,
@@ -1828,7 +1960,7 @@ class QewPlayer {
         for (const [prop, key] of [['fontSize', 'size'], ['color', 'color'], ['fontWeight', 'weight'], ['fontStyle', 'italic'], ['fontFamily', 'font']]) if (!clip.set.includes(key)) s[prop] = '';
         if (!clip.set.includes('outline')) s.textShadow = '';
       }
-      if (t.scroll) { s.left = '0'; s.transform = `translate(${scrollX(t.scroll, this.timeline.composition, 0)}px, ${-spec.origin[1]}%)`; }
+      if (t.scroll) { s.left = '0'; s.transformOrigin = `0% ${spec.origin[1]}%`; s.transform = `translate(${scrollX(t.scroll, this.timeline.composition, localTime)}px, ${-spec.origin[1]}%) ${transform}`; }
     } else {
       Object.assign(s, { width: spec.width == null ? 'auto' : `${spec.width}px`, height: spec.height == null ? 'auto' : `${spec.height}px`, objectFit: spec.fit });
     }
@@ -1878,7 +2010,7 @@ class QewPlayer {
       if (e.clip.type !== 'audio') {
         e.el.style.opacity = String(layer.opacity);
         e.el.style.zIndex = String(paint++); // evaluate() lists layers in paint order: track layer, then start time
-        if (e.clip.props.scroll) e.el.style.transform = `translate(${scrollX(e.clip.props.scroll, this.timeline.composition, layer.localTime)}px, ${-boxSpec(e.clip, this.timeline.composition).origin[1]}%)`;
+        if (layer.motion || e.clip.props.scroll) this._style(e.el, e.clip, layer.motion, layer.localTime);
       }
       this._sync(e, layer, strict);
     }

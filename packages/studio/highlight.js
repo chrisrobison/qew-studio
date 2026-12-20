@@ -8,9 +8,9 @@ export const BLOCKS = ['at', 'every', 'after', 'with'];
 export const CLIPS = ['video', 'audio', 'image', 'text'];
 export const TOP = ['show', 'size', 'fps', 'duration', 'bpm', 'key', 'seed', 'track', 'pool', 'stop', 'fade', 'css', 'initial'];
 export const OPTIONS = ['on', 'as', 'duration', 'volume', 'loop', 'fade', 'crossfade', 'position', 'size', 'width', 'height', 'color',
-  'opacity', 'fit', 'from', 'rate', 'pan', 'curve', 'font', 'weight', 'italic', 'outline', 'scroll', 'class'];
+  'opacity', 'scale', 'rotation', 'animate', 'fit', 'from', 'rate', 'pan', 'curve', 'font', 'weight', 'italic', 'outline', 'scroll', 'class'];
 export const CONSTANTS = ['center', 'top', 'bottom', 'left', 'right', 'top-left', 'top-right', 'bottom-left', 'bottom-right',
-  'contain', 'cover', 'fill', 'linear', 'equal-power', 'fixed', 'daily', 'per-airing', 'session', 'normal', 'bold'];
+  'contain', 'cover', 'fill', 'linear', 'ease-in', 'ease-out', 'ease-in-out', 'equal-power', 'fixed', 'daily', 'per-airing', 'session', 'normal', 'bold'];
 const MINOR = ['choose', 'layer', 'in', 'out', 'to', 'over', 'track'];
 
 const sets = Object.fromEntries(Object.entries({ BLOCKS, CLIPS, TOP, OPTIONS, CONSTANTS, MINOR }).map(([k, v]) => [k, new Set(v)]));
@@ -28,11 +28,11 @@ export function tokenizeLine(line) {
     let c = '';
     if (s[0] === '"') c = 'str';
     else if (/^#(\s|$)/.test(s)) c = 'comment';
-    else if (!head) c = sets.BLOCKS.has(s) ? 'block' : sets.CLIPS.has(s) ? 'cmd' : sets.TOP.has(s) ? 'kw' : '';
+    else if (!head) c = sets.BLOCKS.has(s) ? 'block' : sets.CLIPS.has(s) ? 'cmd' : sets.TOP.has(s) ? 'kw' : s === 'animate' ? 'opt' : '';
     if (!c && !(head === '' && sets.BLOCKS.has(s))) {
       if (/^#[0-9a-f]{3,8}$/i.test(s)) c = 'color';
       else if (UNIT.test(s) && NUM.test(prev)) { c = 'time'; const n = out.findLast(t => t.s.trim()); if (n?.c === 'num') n.c = 'time'; }   // `4 bars`
-      else if (isTime(s)) c = 'time';
+      else if (isTime(s.replace(/^-/, ''))) c = 'time';
       else if (NUM.test(s) || /^\d+x\d+$/.test(s)) c = 'num';
       else if (/^[A-Za-z_]\w*\.(?:start|end)$/.test(s)) c = 'ref';
       else if (sets.OPTIONS.has(s) && head) c = 'opt';

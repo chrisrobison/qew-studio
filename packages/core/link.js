@@ -6,6 +6,7 @@
 //   * `$ref` and `${ref}` substituted as *typed values in the token stream* (never as text before parsing),
 //   * runtime variables kept as bindings (`bind` templates) with their initial values listed in `variables`,
 //   * names, tracks, pools and media paths qualified by instance and by the file that declared them.
+import { parseKeyframe, decimalLiteral } from './animation.js';
 import { checkedVariableValue } from './variables.js';
 import { QewError, fail } from './time.js';
 import { buildClip, REF_TOKEN, INTERP, DEFAULT_TRACK } from './parser.js';
@@ -389,10 +390,28 @@ function finalizeClip(ctx, n, scope) {
     }));
     let rebuilt;
     try { rebuilt = buildClip(parts); } catch (err) { if (err instanceof QewError && !err.file && file) throw new QewError(err.line, err.detail, file); throw err; }
-    const keep = { parts: n.parts, file: n.file };
+    const keep = { parts: n.parts, file: n.file, ...(n.animations ? { animations: n.animations } : {}) };
     for (const k of Object.keys(n)) delete n[k];
     Object.assign(n, rebuilt, keep);
   }
+  if (n.animations) n.animations = n.animations.map(animation => {
+    if (!animation.frames.length) E(animation.line, 'an animation needs at least one keyframe', file);
+    if (animation.property === 'position' && n.scroll != null) E(animation.line, 'scroll and animated position cannot be combined', file);
+    const keyframes = animation.frames.map(frame => {
+      const words = frame.words.map(token => {
+        const ref = REF_TOKEN.exec(token);
+        if (!ref) return token;
+        const hit = lookup(ctx, scope, ref[1], frame.line, file);
+        if (!hit) E(frame.line, `undefined reference '${ref[1]}'`, file);
+        if (hit.kind === 'var') E(frame.line, 'animation keyframes need compile-time values, not runtime variables', file);
+        if (hit.value === null || !['number', 'string'].includes(typeof hit.value)) E(frame.line, 'keyframes need scalar numbers, percentages, times or easing names', file);
+        return typeof hit.value === 'number' ? decimalLiteral(hit.value) : hit.value;
+      });
+      try { return parseKeyframe(animation.property, words, frame.line); }
+      catch (err) { if (err instanceof QewError) throw new QewError(err.line, err.detail, file); throw err; }
+    });
+    return { property: animation.property, line: animation.line, keyframes };
+  });
   delete n.lazy;
   if (bind) n.bind = bind;
   if (scope.namePrefix && n.name) n.name = scope.namePrefix + n.name;

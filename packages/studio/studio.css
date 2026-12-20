@@ -190,3 +190,15 @@ aside.show-live .edwrap,aside.show-live .project-files,aside.show-live #problems
 .live-actions{display:flex;flex-wrap:wrap;gap:7px}.live-panel button{padding:6px 10px;font-size:12px}.live-status{color:var(--muted);font-size:12px;margin-top:12px}
 .menu label{display:grid;gap:5px;padding:6px}.tabs{flex-wrap:wrap}.panelhead #message{min-width:0;font-size:12px;text-align:right}
 .live-states{grid-template-columns:minmax(0,1fr) auto}.live-states h3,.live-states>select,.live-states>.live-actions{grid-column:1 / -1}
+
+/* Source-backed animation lanes and keyframe controls. */
+.animation-row .tlabel{font-size:11px;color:var(--muted);padding-left:20px}
+.keyframe-lane{background:rgba(120,150,255,.04)}
+.keyframe-marker{position:absolute;top:1px;transform:translateX(-50%);height:24px;width:22px;padding:0;border:0;background:transparent;color:#f5ca79;cursor:ew-resize;z-index:3;font-size:17px}
+.keyframe-marker:hover,.keyframe-marker:focus-visible{color:white;background:#66522b;outline:1px solid #f5ca79}
+.animation-inspector fieldset{min-width:0;margin:9px 0;padding:8px;border:1px solid var(--line,#39404b);border-radius:6px}
+.animation-inspector legend{font-size:12px;color:#f5ca79}
+.keyframe-fields{display:flex;flex-wrap:wrap;gap:5px;margin-bottom:10px;align-items:end}
+.keyframe-fields .frow{display:flex;flex-direction:column;gap:3px;min-width:60px;flex:1;margin:0}
+.keyframe-fields input,.keyframe-fields select{width:100%;min-width:0}
+.animation-add{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}

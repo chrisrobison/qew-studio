@@ -7,6 +7,7 @@
 // valid before, so a UI can never leave the text in an unparseable state. Lines are 1-based like error messages are.
 import { lexSpans, parse, initialValueSpan } from './parser.js';
 import { compileTimeline } from './timeline.js';
+import { ANIMATABLE, parseKeyframe, animationSeconds, decimalLiteral } from './animation.js';
 import { seconds, isTime } from './time.js';
 
 export class EditError extends Error { constructor(m) { super(m); this.name = 'EditError'; } }
@@ -17,7 +18,7 @@ const CLIPS = new Set(['video', 'audio', 'image', 'text']);
 const BLOCKS = new Set(['every', 'at', 'after', 'with']);
 const POSITIONS = new Set(['center', 'top', 'bottom', 'left', 'right', 'top-left', 'top-right', 'bottom-left', 'bottom-right']);
 const NUM = /^-?(?:\d+\.?\d*|\.\d+)$/;
-const ARITY = { on: 2, as: 1, duration: 1, volume: 1, opacity: 1, size: 1, crossfade: 1, color: 1, fit: 1, width: 1, height: 1, from: 1, rate: 1, pan: 1, curve: 1, font: 1, weight: 1, scroll: 1, class: 1, loop: 0, italic: 0 };
+const ARITY = { on: 2, as: 1, duration: 1, volume: 1, opacity: 1, scale: 1, rotation: 1, size: 1, crossfade: 1, color: 1, fit: 1, width: 1, height: 1, from: 1, rate: 1, pan: 1, curve: 1, font: 1, weight: 1, scroll: 1, class: 1, loop: 0, italic: 0 };
 const REF = /^([A-Za-z_]\w*)(?:\.(start|end))?(?:\s*([+-])\s*(\d+(?:\.\d+)?(?:ms|s|m|h|bars?)))?$/;
 const quote = s => JSON.stringify(String(s));
 const simple = s => /^[A-Za-z_][\w-]*$/.test(s);
@@ -42,7 +43,8 @@ export function outline(text) {
     const parent = stack.at(-1);
     let kind = 'unknown';
     if (parent.kind === 'pool') kind = 'poolitem';
-    else if (parent.kind === 'clip') kind = 'prop';
+    else if (parent.kind === 'animation') kind = 'keyframe';
+    else if (parent.kind === 'clip') kind = op === 'animate' ? 'animation' : 'prop';
     else if (TOP.has(op)) kind = 'setting';
     else if (op === 'track') kind = 'track';
     else if (op === 'pool') kind = 'pool';
@@ -54,7 +56,7 @@ export function outline(text) {
     const node = { kind, line: i + 1, indent, toks, op, parent, children: [], first: i, last: i };
     parent.children.push(node); nodes.push(node); byLine.set(i + 1, node);
     for (let p = parent; p; p = p.parent) p.last = i;
-    if (kind === 'pool' || kind === 'block' || kind === 'clip' || kind === 'display') stack.push(node);
+    if (kind === 'pool' || kind === 'block' || kind === 'clip' || kind === 'display' || kind === 'animation') stack.push(node);
   });
   return { raw, eol, root, nodes, at: line => byLine.get(line) ?? null };
 }
@@ -108,7 +110,7 @@ const startOfOptions = node => node.kind === 'fade' ? 99 : (node.toks[1]?.text =
 /** All option occurrences of a clip: [{ key, node, i, n }] across its command line and property lines. */
 function clipOptions(clip) {
   const out = [];
-  for (const n of [clip, ...clip.children]) for (const o of scanOptions(n.toks, n === clip ? startOfOptions(clip) : 0)) out.push({ ...o, node: n });
+  for (const n of [clip, ...clip.children.filter(n => n.kind === 'prop')]) for (const o of scanOptions(n.toks, n === clip ? startOfOptions(clip) : 0)) out.push({ ...o, node: n });
   return out;
 }
 const phrase = (key, v) => {
@@ -270,6 +272,7 @@ export function trimClip(text, clip, { start = clip.start, end = clip.end }, { b
       t = setOption(t, line, 'from', from > 0 ? fmtTime(from) : null).text;
     }
   }
+  if (d && clip.animations) t = retimeAnimations(t, line, clip.animations, d).text;
   t = setOption(t, line, 'duration', fmtTime(end - start)).text;
   return { text: t, line };
 }
@@ -283,6 +286,7 @@ export function splitClip(text, clip, at, { bpm = 85 } = {}) {
   t = setOption(t, second, 'duration', fmtTime(clip.end - at)).text;
   t = setOption(t, second, 'fadeIn', null).text;
   if (isMedia(clip)) t = setOption(t, second, 'from', fmtTime(r3((clip.props.from ?? 0) + (at - clip.start) * (clip.props.rate ?? 1)))).text;
+  if (clip.animations) t = retimeAnimations(t, second, clip.animations, at - clip.start).text;
   const first = clip.line; // the copy goes below the original, so the original's line is unchanged
   t = setOption(t, first, 'duration', fmtTime(at - clip.start)).text;
   t = setOption(t, first, 'fadeOut', null).text;
@@ -502,4 +506,66 @@ export function setInitialValues(text, values) {
   const result = { text: raw.join(o.eol) };
   parse(result.text);
   return result;
+}
+
+// --- clip-local keyframes -------------------------------------------------------------------------------------------
+const frameWords = (property, frame) => [frame.time, ...(property === 'position' ? [`${decimalLiteral(frame.value.x)}%`, `${decimalLiteral(frame.value.y)}%`] : [decimalLiteral(frame.value)]), frame.easing ?? 'linear'];
+const animationNode = (o, line, property) => clipNode(o, line).children.find(n => n.kind === 'animation' && n.toks[1]?.text === property);
+
+/** Change only requested tokens, preserving references, comments and the rest of the frame. */
+export function setKeyframe(text, line, property, index, changes) {
+  const o = outline(text), frame = animationNode(o, line, property)?.children[index];
+  if (!frame) bad('keyframe no longer exists');
+  const raw = [...o.raw], toks = frame.toks, size = property === 'position' ? 3 : 2, edits = [];
+  if (changes.time !== undefined) edits.push([toks[0].start, toks[0].end, changes.time]);
+  if (changes.value !== undefined) {
+    const values = property === 'position' ? `${decimalLiteral(changes.value.x)}% ${decimalLiteral(changes.value.y)}%` : decimalLiteral(changes.value);
+    edits.push([toks[1].start, toks[size - 1].end, values]);
+  }
+  if (changes.easing !== undefined) edits.push(toks[size] ? [toks[size].start, toks[size].end, changes.easing] : [toks.at(-1).end, toks.at(-1).end, ' ' + changes.easing]);
+  let result = raw[frame.first];
+  for (const [a, b, value] of edits.sort((a,b) => b[0] - a[0])) result = result.slice(0,a) + value + result.slice(b);
+  const words = lexSpans(result).map(t => t.text);
+  if (!words.some(w => w.startsWith('$'))) parseKeyframe(property, words, frame.line);
+  raw[frame.first] = result;
+  return finish(text, o, raw, { line });
+}
+
+/** Insert a frame in time order. The editor supplies an index for parameterized time tokens. */
+export function addKeyframe(text, line, property, frame, { bpm = 85, index } = {}) {
+  if (!ANIMATABLE.includes(property)) bad(`cannot animate ${property}`);
+  const words = frameWords(property, frame); parseKeyframe(property, words, line);
+  const o = outline(text), clip = clipNode(o, line), a = animationNode(o, line, property), raw = [...o.raw];
+  if (a) {
+    if (index == null) index = a.children.findIndex(n => animationSeconds(n.toks[0].text, bpm) > animationSeconds(frame.time, bpm));
+    if (index < 0) index = a.children.length;
+    const at = a.children[index]?.first ?? a.last + 1;
+    raw.splice(at, 0, ' '.repeat(a.children[0]?.indent ?? a.indent + 2) + words.join(' '));
+  } else raw.splice(clip.last + 1, 0, ' '.repeat(clip.indent + 2) + 'animate ' + property, ' '.repeat(clip.indent + 4) + words.join(' '));
+  return finish(text, o, raw, { line });
+}
+export function removeAnimation(text, line, property) {
+  const o = outline(text), a = animationNode(o, line, property), raw = [...o.raw];
+  if (a) raw.splice(a.first, a.last - a.first + 1);
+  return finish(text, o, raw, { line });
+}
+export function deleteKeyframe(text, line, property, index) {
+  const o = outline(text), a = animationNode(o, line, property), frame = a?.children[index];
+  if (!frame) bad('keyframe no longer exists');
+  if (a.children.length === 1) return removeAnimation(text, line, property);
+  const raw = [...o.raw]; raw.splice(frame.first, 1);
+  return finish(text, o, raw, { line });
+}
+/** Keep the exact interpolation curve when a new clip start cuts through an eased segment. */
+function retimeAnimations(text, line, animations, offset) {
+  // Apply all times together: individually changing a frame could temporarily break ordering.
+  const o = outline(text), raw = [...o.raw];
+  for (const animation of animations) {
+    const a = animationNode(o, line, animation.property);
+    animation.keyframes.forEach((frame, i) => {
+      const n = a.children[i], tok = n.toks[0];
+      raw[n.first] = raw[n.first].slice(0,tok.start) + `${decimalLiteral(frame.time - offset)}s` + raw[n.first].slice(tok.end);
+    });
+  }
+  return finish(text, o, raw, { line });
 }

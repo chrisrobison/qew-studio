@@ -116,7 +116,7 @@ qew.addEventListener('ready' | 'timeupdate' | 'play' | 'pause' | 'seeked' | 'end
 ```
 
 * Attributes: `src`, `controls`, `autohide` (opt-in, needs `controls`: the bar is hidden until playback starts or the pointer moves, fades after 2 s idle while playing, stays up while paused or focused; `autohide="3000"` sets the delay), `autoplay`, `loop`, `muted`, `webaudio` (sample-accurate Web Audio mixer for audio clips). Events also include `stalled` and `resumed`; the controls bar is `part="controls"` for styling.
-* **From a CDN or npm:** the `@qew-studio/qew-player` package (`packages/player/`) is this element as one dependency-free file (about 30 KB gzipped) that includes the compiler: `<script src="https://cdn.jsdelivr.net/npm/@qew-studio/qew-player@0.5"></script>`, or `npm install @qew-studio/qew-player` and `import '@qew-studio/qew-player'`. Rebuild it with `node packages/player/build.mjs` (the committed `dist/` is checked by a test).
+* **From a CDN or npm:** the `@qew-studio/qew-player` package (`packages/player/`) is this element as one dependency-free file (about 37 KB gzipped) that includes the compiler: `<script src="https://cdn.jsdelivr.net/npm/@qew-studio/qew-player@0.5"></script>`, or `npm install @qew-studio/qew-player` and `import '@qew-studio/qew-player'`. Rebuild it with `node packages/player/build.mjs` (the committed `dist/` is checked by a test).
 * Shadow DOM isolates styles; any number of players can share a page. Removing the element releases media and blob URLs.
 * Media paths resolve relative to the `.qew` URL (external source) or the document base (inline). `el.baseUrl` and
   `el.assets = { "name.mp4": url }` override this when you supply a precompiled `el.timeline`.
@@ -286,13 +286,33 @@ Each displayed instance appears as a collapsed component clip. Click its arrow o
 
 The player resolves all includes before `ready`, then plays one flattened timeline with namespaced tracks and source-relative media. Missing or circular includes report filenames, lines and the include chain. Inline player source resolves includes against `baseUrl` or the document URL. Independent component clocks remain deferred.
 
+## Keyframe animation
+
+```qew
+text "Welcome" duration 4s position center
+  animate position
+    0s 50% 110%
+    2s 50% 50% ease-out
+  animate opacity
+    0s 0
+    1s 1
+```
+
+Animate `position` (X% Y%), `scale` (multiplier), `rotation` (degrees), or `opacity` (0–1).
+Times are relative to the clip; the easing on a keyframe controls its arrival. Choose `linear` (default),
+`ease-in`, `ease-out`, or `ease-in-out`. The first/last value holds outside the keyed range.
+Studio’s **Animation** inspector adds and edits keys; selected clips expose draggable timeline diamonds.
+Playback, seeking, thumbnails and video renders share the same evaluator. Includes and sequences keep local motion,
+and trimming/splitting preserves the original curve. Try [Motion graphics](examples/motion-graphics.qew).
+See [SPEC §4.8](SPEC.md#48-keyframe-animation) for positioning and easing details.
+
 ## Status
 
-**Implemented and tested** (`npm test`: over 280 tests, including headless-Chrome and ffmpeg integration tests that are skipped when those are not found; set `CHROME_BIN` / `FFMPEG_BIN` to point at them):
+**Implemented and tested** (`npm test`: over 300 tests, including headless-Chrome and ffmpeg integration tests that are skipped when those are not found; set `CHROME_BIN` / `FFMPEG_BIN` to point at them):
 language v0.5, Timeline IR 0.5 (players also read 0.2 to 0.4), deterministic evaluator, web renderer with stall handling, opt-in Web Audio mixer,
 `<qew-player>`, HTML export (embedded, directory, external runtime), video render and stills (in the browser, or on a server / CLI with ffmpeg), Studio with a visual timeline editor and a drag-and-drop Library.
 
-New in v0.5: `const` / `param` / `var` with typed `$ref` and `${ref}` substitution, `--param` overrides, reusable `sequence` / `use`, `include` and `display` components (via the loader, see below), Timeline IR 0.5 (`variables`, clip `bind` and `file`), the Studio Library (media bin and text styles with drag-and-drop), and a reporter clip in the news lower-thirds example. v0.5 stops here: the larger runtime and animation system sketched earlier (see SPEC §9) is deferred, not scheduled.
+New in v0.5: `const` / `param` / `var` with typed `$ref` and `${ref}` substitution, `--param` overrides, reusable `sequence` / `use`, `include` and `display` components (via the loader, see below), Timeline IR 0.5 (`variables`, clip `bind` and `file`), the Studio Library (media bin and text styles with drag-and-drop), and a reporter clip in the news lower-thirds example. Additional v0.5 work includes live controls and named states, frozen current-state output, and clip-local keyframe animation for position, scale, rotation and opacity with linear/ease-in/ease-out/ease-in-out interpolation. Remaining proposals are listed in SPEC §9.
 
 New in v0.3: media in-points (`from`), `rate`, `pan`, `curve equal-power`, text `font`/`weight`/`italic`/`outline`,
 stall handling, Web Audio mixer, `qew render` / `qew thumb`, in-browser video render, the Studio timeline editor, the examples gallery, `<qew-player autohide>`. **Removed:** the v0.1 compatibility layer (`play`, `background`,

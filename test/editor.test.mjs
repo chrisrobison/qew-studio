@@ -167,6 +167,27 @@ test('timeline editor', { skip: SKIP, timeout: 120_000 }, async t => {
     assert.doesNotMatch(await text(), /\bfx\b/);
   });
 
+  await t.test('keyframes have source-backed inspector values, draggable markers, undo and keyboard deletion', async () => {
+    const src = 'size 320x180\nduration 8s\nat 1s\n  text "Animated" duration 6s\n    animate scale\n      0s 1 # first\n      4s 2 ease-out\n';
+    await load(src); await page.eval('window.qewStudio.editor.select(4)');
+    assert.equal(await page.eval('T.$$(".keyframe-marker").length'), 2);
+    await page.eval(`(() => { const input = T.$('[data-animation="scale"] [data-frame-value="1"]'); input.value = '3'; input.dispatchEvent(new Event('change')); })()`);
+    assert.match(await text(), /4s 3 ease-out/);
+    await page.eval(`(() => { const input = T.$('[data-animation="scale"] [data-frame-easing="1"]'); input.value = 'ease-in-out'; input.dispatchEvent(new Event('change')); })()`);
+    assert.match(await text(), /4s 3 ease-in-out/);
+    await page.eval(`(() => { const marker = T.$('.keyframe-marker[data-index="1"]'), r = marker.getBoundingClientRect(), pps = marker.parentElement.getBoundingClientRect().width / 8;
+      T.fire('pointerdown', r.x + 8, r.y + 8, marker); T.fire('pointermove', r.x + 8 - pps, r.y + 8); T.fire('pointerup', r.x + 8 - pps, r.y + 8); })()`);
+    assert.match(await text(), /3s 3 ease-in-out/);
+    await page.eval('window.qewStudio.history.undo()'); assert.match(await text(), /4s 3 ease-in-out/);
+    await page.eval('window.qewStudio.history.redo()'); assert.match(await text(), /3s 3 ease-in-out/);
+    await page.eval(`window.qewStudio.editor.select(4); T.$('.keyframe-marker[data-index="1"]').dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true }))`);
+    assert.doesNotMatch(await text(), /ease-in-out/); assert.match(await text(), /text "Animated"/);
+    await page.eval(`window.qewStudio.player.seek(3); T.$('.animation-add select').value = 'position'; T.$('.add-keyframe').click()`);
+    assert.match(await text(), /animate position\n      2s 50% 50% linear/);
+    await page.eval(`(() => { const e = T.$('#editor'); e.selectionStart = e.selectionEnd = e.value.indexOf('0s 1') + 2; window.qewStudio.editor.select(null); e.dispatchEvent(new MouseEvent('click')); })()`);
+    assert.equal(await page.eval('window.qewStudio.editor.selected'), 4);
+  });
+
   await t.test('caret in the source selects the clip; the editor survives every shipped example', async () => {
     await load(SRC);
     await page.eval(`(() => { const e = T.$('#editor'); e.selectionStart = e.selectionEnd = e.value.indexOf('text "B"') + 3; e.dispatchEvent(new MouseEvent('click')); })()`);

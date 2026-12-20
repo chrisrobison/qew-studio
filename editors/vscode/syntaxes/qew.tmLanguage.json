@@ -47,7 +47,7 @@
     },
     "time": {
       "name": "constant.numeric.time.qew-timeline",
-      "match": "(?<![\\w.#-])(?:\\d+(?:\\.\\d+)?\\s*(?:ms|s|m|h)|\\d+(?:\\.\\d+)?\\s+bars?)(?![\\w.-])"
+      "match": "(?<![\\w.#-])-?(?:\\d+(?:\\.\\d+)?\\s*(?:ms|s|m|h)|\\d+(?:\\.\\d+)?\\s+bars?)(?![\\w.-])"
     },
     "reference": {
       "match": "(?<![\\w.-])([A-Za-z_]\\w*)(\\.)(start|end)(?![\\w-])",
@@ -67,7 +67,7 @@
     },
     "option": {
       "name": "variable.parameter.option.qew-timeline",
-      "match": "(?<![\\w.#-])(on|as|duration|volume|loop|fade|crossfade|position|size|width|height|color|opacity|fit|from|rate|pan|curve|font|weight|italic|outline|scroll|class)(?![\\w.-])"
+      "match": "(?<![\\w.#-])(on|as|duration|volume|loop|fade|crossfade|position|size|width|height|color|opacity|scale|rotation|animate|fit|from|rate|pan|curve|font|weight|italic|outline|scroll|class)(?![\\w.-])"
     },
     "minor": {
       "name": "keyword.operator.word.qew-timeline",
@@ -75,7 +75,7 @@
     },
     "constant": {
       "name": "constant.language.qew-timeline",
-      "match": "(?<![\\w.#-])(center|top|bottom|left|right|top-left|top-right|bottom-left|bottom-right|contain|cover|fill|linear|equal-power|fixed|daily|per-airing|session|normal|bold)(?![\\w.-])"
+      "match": "(?<![\\w.#-])(center|top|bottom|left|right|top-left|top-right|bottom-left|bottom-right|contain|cover|fill|linear|ease-in|ease-out|ease-in-out|equal-power|fixed|daily|per-airing|session|normal|bold)(?![\\w.-])"
     }
   }
 }

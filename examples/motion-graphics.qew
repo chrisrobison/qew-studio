@@ -1,0 +1,52 @@
+show "Motion graphics"
+size 960x540
+fps 30
+bpm 120
+duration 8s
+track background layer 0
+track title layer 2
+track subtitle layer 3
+track logo layer 4
+
+image "media/bg-deck.jpg" on track background duration 8s opacity .45 scale 1.08
+
+text "MAKE YOUR MOVE" on track title duration 8s size 68 color "#ffe0a3" position center
+  animate position
+    0s 50% 110%
+    2s 50% 42% ease-out
+    6s 50% 42%
+    8s 50% -20% ease-in
+  animate scale
+    0s .6
+    2s 1 ease-out
+    6s 1
+    8s 1.2 ease-in
+  animate rotation
+    0s -12
+    2s 0 ease-in-out
+  animate opacity
+    0s 0
+    1s 1
+    7s 1
+    8s 0
+
+at 1s
+  text "Position · scale · rotation · opacity" on track subtitle duration 6s size 28 position center color "#ffffff"
+    animate position
+      0s 50% 70%
+      1.5s 50% 58% ease-in-out
+    animate opacity
+      0s 0
+      1s 1 ease-in
+      5s 1
+      6s 0 ease-out
+
+image "media/logo.png" on track logo duration 8s width 88 position center
+  animate position
+    0s -10% 82%
+    4s 82% 82% ease-out
+    8s 110% 82% ease-in
+  animate rotation
+    0s 0
+    4s 360 ease-out
+    8s 720 ease-in

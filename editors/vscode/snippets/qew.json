@@ -9,5 +9,7 @@
   "Image": { "prefix": "image", "body": ["image \"${1:media/logo.png}\" on track ${2:overlay}", "  position ${3:bottom-right}", "  width ${4:200}", "  duration ${5:8s}"], "description": "An image overlay" },
   "Crossfade video": { "prefix": "crossfade", "body": ["video \"${1:media/next.mp4}\" on track ${2:background}", "  duration ${3:10s}", "  crossfade ${4:1s}"], "description": "A clip that dissolves over the previous one on its track" },
   "Fade a track": { "prefix": "fade", "body": "fade ${1:music} to ${2:0} over ${3:2s}", "description": "Automate a track's level" },
-  "Pool": { "prefix": "pool", "body": ["pool ${1:tips}", "  \"${2:first}\"", "  \"${3:second}\""], "description": "A set of strings to choose from" }
+  "Pool": { "prefix": "pool", "body": ["pool ${1:tips}", "  \"${2:first}\"", "  \"${3:second}\""], "description": "A set of strings to choose from" },
+  "Animate a property": { "prefix": "animate", "body": ["animate ${1|scale,rotation,opacity|}", "  0s ${2:0}", "  ${3:2s} ${4:1} ${5|ease-out,ease-in,ease-in-out,linear|}"], "description": "Clip-local keyframes; easing belongs to the arriving frame" },
+  "Animate position": { "prefix": "animate-position", "body": ["animate position", "  0s ${1:50}% ${2:110}%", "  ${3:2s} ${4:50}% ${5:50}% ${6:ease-out}"], "description": "Move a clip anchor in composition percentages" }
 }

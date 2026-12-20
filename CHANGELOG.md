@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+* **Keyframe animation:** clip-local `animate position|scale|rotation|opacity` blocks, linear and quadratic ease-in/ease-out/ease-in-out interpolation, deterministic shared evaluation for playback, seeks, thumbnails, HTML and video output. Includes, sequence parameters and repeats retain local motion. Static scale/rotation options are also supported.
+* **Animation editing:** Studio inspector controls for keyframe time/value/easing, draggable and keyboard-accessible timeline diamonds, add/delete keys and curves, source-backed undo/redo, and exact curve timing preserved across trims/splits. Added the Motion graphics gallery example, highlighting and VS Code snippets.
+
 * **Studio Live tab:** typed variable controls grouped by component instance, validation, source-default reset, and live overrides preserved across compatible recompiles without restarting unchanged previews.
 * **Named states:** save, restore, delete, import and download copied variable maps; persist per project in browser storage and `<entry>.states.json` in project ZIPs. Folder import restores state definitions without automatically applying a look. Restore validates all values before changing playback.
 * **Make defaults:** the selected state becomes an undoable main-source edit using `initial NAME JSON`. Entry-file defaults apply after include expansion, support instance-specific values and JSON objects/lists, and leave shared component files and current on-air values intact.
@@ -34,7 +37,7 @@ The project, language and tools were renamed because the old name was already ta
 
 Compatibility: players still read timelines whose `format` is `"cue-timeline"` and share links that use `#cue=`. Source files need their extension changed to `.qew`, and the old HTML element, script types and package names are gone. Entries for v0.4.0 and earlier below keep the names they were released under.
 
-v0.5 is about naming and reusing things in a script, and about getting media into a timeline without typing. The larger runtime/animation plan that was sketched for this milestone (regions, keyframe `animate`, a runtime variable API, independent component timelines, and so on) is deferred, not scheduled; SPEC §9 lists it.
+v0.5 is about naming and reusing things in a script, and about getting media into a timeline without typing. The larger runtime/animation plan that was sketched for this milestone (regions, independent component timelines, and so on) is deferred, not scheduled; SPEC §9 lists it.
 
 ### Language: values, sequences and includes
 - `const`, `param` and `var` declarations with `$ref` and `${ref}` references, typed substitution (never textual), nested namespaces, circular and undefined reference errors, parameter defaults and overrides (`compileTimeline(src, { params })`, `qew --param NAME=VALUE`).

@@ -16,7 +16,7 @@ import { createLibrary } from './library.js';
 import { kindOf } from './media-kinds.js';
 import { checkedVariableValue, copyVariableValue, withVariableValues } from '../core/variables.js';
 import { createLiveControls, LiveStates, readStateDocument, statesFileName } from './live-controls.js';
-import { addDisplay, setInitialValues } from '../core/edit.js';
+import { addDisplay, setInitialValues, outline } from '../core/edit.js';
 import { COMPONENTS, loadComponent, componentPackage } from './components.js';
 import { ProjectSources, componentView, sourceRelativePath } from './project.js';
 
@@ -299,7 +299,10 @@ async function prepareOutput(mode = 'live') {
 // Clicking or moving the caret in the source selects the clip on that line
 const selectFromCaret = () => {
   if (!timeline) return;
-  const line = editor.value.slice(0, editor.selectionStart).split('\n').length;
+  let line = editor.value.slice(0, editor.selectionStart).split('\n').length;
+  let node = outline(editor.value).at(line);
+  while (node && ['keyframe', 'animation', 'prop'].includes(node.kind)) node = node.parent;
+  if (node?.kind === 'clip') line = node.line;
   if (line !== tle.selected && (editingTimeline().clips.some(c => !c.file && !c.components?.length && c.line === line) || editingTimeline().clips.some(c => !c.file && !c.components?.length && c.automation.some(a => a.line === line)))) tle.select(line);
 };
 editor.addEventListener('click', selectFromCaret);

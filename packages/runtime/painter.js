@@ -6,7 +6,7 @@
 // QewPlayer (see renderStill below); the painter borrows its <video>/<img> elements through `media(layerId)`.
 import { evaluate } from '../core/evaluator.js';
 import { QewPlayer } from './player.js';
-import { boxSpec, textSpec, wrapPlan, scrollX, textBaseCss } from './layout.js';
+import { boxSpec, textSpec, wrapPlan, scrollX, textBaseCss, transformPivot } from './layout.js';
 
 /** Where a source of natural size iw x ih lands inside a box, like CSS object-fit / object-position. */
 export function fitRect(fit, iw, ih, box, pos = [50, 50]) {
@@ -54,7 +54,7 @@ export class CanvasPainter {
 
   _media(clip, layer, el) {
     const [iw, ih] = natural(el); if (!iw) return; // not decoded (missing file): leave the layer out, like the DOM player
-    const spec = boxSpec(clip, this.timeline.composition), ctx = this.ctx;
+    const spec = boxSpec(clip, this.timeline.composition, layer.motion?.position), ctx = this.ctx;
     let box, pos;
     if (spec.full) { box = spec.rect; pos = spec.objectPosition ?? [50, 50]; }
     else {
@@ -63,10 +63,16 @@ export class CanvasPainter {
       box = { x: spec.anchor.x - w * spec.origin[0] / 100, y: spec.anchor.y - h * spec.origin[1] / 100, w, h }; pos = [50, 50];
     }
     const r = fitRect(spec.fit, iw, ih, box, pos);
-    ctx.save(); ctx.globalAlpha = layer.opacity;
+    ctx.save(); this._transform(spec, clip, layer); ctx.globalAlpha = layer.opacity;
     ctx.beginPath(); ctx.rect(box.x, box.y, box.w, box.h); ctx.clip();
     ctx.drawImage(el, r.x, r.y, r.w, r.h);
     ctx.restore();
+  }
+
+  _transform(spec, clip, layer) {
+    const pivot = transformPivot(spec, clip, this.timeline.composition, layer.localTime), ctx = this.ctx;
+    ctx.translate(pivot.x, pivot.y); ctx.rotate((layer.motion?.rotation ?? clip.props.rotation ?? 0) * Math.PI / 180);
+    const scale = layer.motion?.scale ?? clip.props.scale ?? 1; ctx.scale(scale, scale); ctx.translate(-pivot.x, -pivot.y);
   }
 
   /** What the page's stylesheet gives a classed text clip: measured on a hidden element, so file renders honour `class` too. */
@@ -90,13 +96,13 @@ export class CanvasPainter {
   }
 
   _text(clip, layer) {
-    const comp = this.timeline.composition, spec = boxSpec(clip, comp), t = textSpec(clip, comp), c = this.lctx;
+    const comp = this.timeline.composition, spec = boxSpec(clip, comp, layer.motion?.position), t = textSpec(clip, comp), c = this.lctx;
     if (clip.class) {
       const css = this._classStyle(clip);
       if (css) for (const k of ['size', 'color', 'weight', 'italic', 'family']) if (!clip.set.includes(k === 'family' ? 'font' : k)) t[k] = css[k];
       if (css && !clip.set.includes('outline')) { t.outline = css.outline; t.shadow = css.outline ? null : css.shadow; }
     }
-    c.clearRect(0, 0, comp.width, comp.height);
+    c.clearRect(0, 0, this.layer.width, this.layer.height);
     c.font = `${t.italic ? 'italic ' : ''}${t.weight} ${t.size}px ${t.family}`;
     c.textBaseline = 'alphabetic'; c.textAlign = t.align === 'center' ? 'center' : t.align;
     const plan = wrapPlan(layer.text, t.maxWidth, s => c.measureText(s).width);
@@ -106,16 +112,24 @@ export class CanvasPainter {
     const w = plan.width, h = plan.lines.length * lh;
     const left = t.scroll ? scrollX(t.scroll, comp, layer.localTime) : spec.anchor.x - w * spec.origin[0] / 100, top = spec.anchor.y - h * spec.origin[1] / 100;
     const x = t.align === 'left' ? left : t.align === 'right' ? left + w : left + w / 2;
+    // Render all glyphs before transforming, including text initially outside the frame.
+    const ink = Math.max(w, ...plan.lines.map(line => c.measureText(line).width));
+    const pad = Math.ceil(t.size + (t.outline?.width ?? 0) * 2 + (t.shadow?.blur ?? 0) * 2);
+    const tileLeft = Math.floor(Math.min(left, x - ink) - pad), tileTop = Math.floor(top - pad);
+    this.layer.width = Math.ceil(Math.max(left + w, x + ink) - tileLeft + pad);
+    this.layer.height = Math.ceil(h + pad * 2 + 2);
+    c.font = `${t.italic ? 'italic ' : ''}${t.weight} ${t.size}px ${t.family}`;
+    c.textBaseline = 'alphabetic'; c.textAlign = t.align === 'center' ? 'center' : t.align;
     if (t.outline) { c.lineWidth = t.outline.width * 2; c.lineJoin = 'miter'; c.miterLimit = 4; c.strokeStyle = t.outline.color; } // like -webkit-text-stroke + paint-order: stroke fill
     // Baselines follow CSS: each line box top is snapped to a whole pixel, the half-leading around the font's
     // (rounded) ascent/descent is floored, and the glyphs sit on that integer baseline.
     const baseline = i => Math.round(top + i * lh) + Math.floor((lh - (asc + desc)) / 2) + asc;
-    if (t.outline) plan.lines.forEach((line, i) => c.strokeText(line, x, baseline(i)));
+    if (t.outline) plan.lines.forEach((line, i) => c.strokeText(line, x - tileLeft, baseline(i) - tileTop));
     c.fillStyle = t.color;
     if (t.shadow) { c.shadowOffsetX = t.shadow.x; c.shadowOffsetY = t.shadow.y; c.shadowBlur = t.shadow.blur; c.shadowColor = t.shadow.color; }
-    plan.lines.forEach((line, i) => c.fillText(line, x, baseline(i)));
+    plan.lines.forEach((line, i) => c.fillText(line, x - tileLeft, baseline(i) - tileTop));
     c.shadowColor = 'transparent'; c.shadowBlur = 0; c.shadowOffsetX = c.shadowOffsetY = 0;
-    this.ctx.save(); this.ctx.globalAlpha = layer.opacity; this.ctx.drawImage(this.layer, 0, 0); this.ctx.restore();
+    this.ctx.save(); this._transform(spec, clip, layer); this.ctx.globalAlpha = layer.opacity; this.ctx.drawImage(this.layer, tileLeft, tileTop); this.ctx.restore();
   }
 }
 

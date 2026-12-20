@@ -19,6 +19,8 @@ test('gallery page', { skip: !chromePath() && 'Chrome not found', timeout: 60_00
   const wait = cond => page.eval(`new Promise(r => { const f = () => (${cond}) ? r(true) : setTimeout(f, 100); f(); })`);
   await wait(`document.querySelectorAll('.card').length`);
   const r = await page.eval(`(async () => {
+    // Validate every thumbnail, including lazy images below the viewport as the gallery grows.
+    for (const image of document.images) image.loading = 'eager';
     await Promise.all([...document.images].map(i => i.complete ? 0 : new Promise(r => { i.onload = i.onerror = r; })));
     const cards = [...document.querySelectorAll('.card')];
     return { n: cards.length, titles: cards.map(c => c.querySelector('h2').textContent), broken: [...document.images].filter(i => !i.naturalWidth).length,

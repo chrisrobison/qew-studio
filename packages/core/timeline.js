@@ -113,7 +113,7 @@ export function buildTimeline(events, source) {
     const { e } = c, type = e.kind;
     const props = { ...DEFAULTS[type] };
     for (const k of Object.keys(props)) if (e[k] !== undefined) props[k] = e[k];
-    if (e.scroll != null) props.scroll = e.scroll;
+    for (const key of ['scroll', 'scale', 'rotation']) if (e[key] != null) props[key] = e[key];
     const clip = {
       id: e.id, line: e.line, track: c.track, type,
       source: type === 'text' ? null : e.source,
@@ -125,6 +125,7 @@ export function buildTimeline(events, source) {
     };
     if (e.name) clip.name = e.name;
     if (e.class) { clip.class = e.class; clip.set = Object.keys(DEFAULTS[type]).filter(k => e[k] !== undefined); } // `set`: the properties the script gave explicitly; the rest are left to the stylesheet
+    if (e.animations) clip.animations = e.animations;
     if (e.bind) clip.bind = e.bind;
     if (e.file) clip.file = e.file;
     if (e.components) clip.components = e.components;

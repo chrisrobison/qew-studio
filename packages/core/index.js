@@ -7,3 +7,4 @@ export { link, typeOf, joinPath } from './link.js';
 export { evaluate, clipLevels, mediaPosition } from './evaluator.js';
 export { mixdown, audioSources, SAMPLE_RATE } from './mixdown.js';
 export { withVariableValues } from './variables.js';
+export { ANIMATABLE, EASINGS, easeProgress, sampleKeyframes, animatedProps } from './animation.js';

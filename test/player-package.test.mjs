@@ -14,7 +14,7 @@ test('dist/qew-player.js is up to date with the sources', async () => {
   assert.equal(await readFile(`${ROOT}packages/player/dist/qew-player.js`, 'utf8'), before, 'run `node packages/player/build.mjs` and commit dist/');
   assert.match(before, /^\/\*! @qew-studio\/qew-player \d+\.\d+\.\d+/);
   assert.doesNotMatch(before, /^\s*(import|export)\s/m, 'no module syntax: usable as a classic script');
-  assert.ok(before.length < 120_000);
+  assert.ok(before.length < 130_000); // compiler, includes, live variables and keyframe evaluation; ~37 KB gzip
 });
 
 test('package metadata is publishable', async () => {

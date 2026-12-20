@@ -261,16 +261,19 @@ export class QewPlayer {
     return entry;
   }
 
-  _style(el, clip) {
-    const s = el.style, spec = boxSpec(clip, this.timeline.composition);
+  _style(el, clip, motion = {}, localTime = 0) {
+    const s = el.style, spec = boxSpec(clip, this.timeline.composition, motion.position);
     s.position = 'absolute'; s.pointerEvents = 'none'; s.margin = '0';
     if (spec.full) {
-      Object.assign(s, { left: '0', top: '0', width: '100%', height: '100%', objectFit: spec.fit });
+      Object.assign(s, { left: `${spec.rect.x}px`, top: `${spec.rect.y}px`, width: '100%', height: '100%', objectFit: spec.fit });
+      s.transformOrigin = '50% 50%'; s.transform = `rotate(${motion.rotation ?? clip.props.rotation ?? 0}deg) scale(${motion.scale ?? clip.props.scale ?? 1})`;
       if (spec.objectPosition) s.objectPosition = `${spec.objectPosition[0]}% ${spec.objectPosition[1]}%`;
       return;
     }
     s.left = `${spec.anchor.x}px`; s.top = `${spec.anchor.y}px`;
-    s.transform = `translate(${-spec.origin[0]}%, ${-spec.origin[1]}%)`; // anchor the element's own matching point
+    s.transformOrigin = `${spec.origin[0]}% ${spec.origin[1]}%`;
+    const transform = `rotate(${motion.rotation ?? clip.props.rotation ?? 0}deg) scale(${motion.scale ?? clip.props.scale ?? 1})`;
+    s.transform = `translate(${-spec.origin[0]}%, ${-spec.origin[1]}%) ${transform}`; // anchor the element's own matching point
     if (clip.type === 'text') {
       const t = textSpec(clip, this.timeline.composition);
       Object.assign(s, { fontSize: `${t.size}px`, color: t.color, textAlign: t.align, whiteSpace: t.scroll ? 'pre' : 'pre-wrap', width: 'max-content', maxWidth: t.scroll ? 'none' : `${t.maxWidth}px`,
@@ -281,7 +284,7 @@ export class QewPlayer {
         for (const [prop, key] of [['fontSize', 'size'], ['color', 'color'], ['fontWeight', 'weight'], ['fontStyle', 'italic'], ['fontFamily', 'font']]) if (!clip.set.includes(key)) s[prop] = '';
         if (!clip.set.includes('outline')) s.textShadow = '';
       }
-      if (t.scroll) { s.left = '0'; s.transform = `translate(${scrollX(t.scroll, this.timeline.composition, 0)}px, ${-spec.origin[1]}%)`; }
+      if (t.scroll) { s.left = '0'; s.transformOrigin = `0% ${spec.origin[1]}%`; s.transform = `translate(${scrollX(t.scroll, this.timeline.composition, localTime)}px, ${-spec.origin[1]}%) ${transform}`; }
     } else {
       Object.assign(s, { width: spec.width == null ? 'auto' : `${spec.width}px`, height: spec.height == null ? 'auto' : `${spec.height}px`, objectFit: spec.fit });
     }
@@ -331,7 +334,7 @@ export class QewPlayer {
       if (e.clip.type !== 'audio') {
         e.el.style.opacity = String(layer.opacity);
         e.el.style.zIndex = String(paint++); // evaluate() lists layers in paint order: track layer, then start time
-        if (e.clip.props.scroll) e.el.style.transform = `translate(${scrollX(e.clip.props.scroll, this.timeline.composition, layer.localTime)}px, ${-boxSpec(e.clip, this.timeline.composition).origin[1]}%)`;
+        if (layer.motion || e.clip.props.scroll) this._style(e.el, e.clip, layer.motion, layer.localTime);
       }
       this._sync(e, layer, strict);
     }

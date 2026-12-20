@@ -1,6 +1,8 @@
 // Qew Studio: the visual timeline editor. Everything here is UI; every change is a text edit made by Qew Core's edit engine
 // (core/edit.js) and handed to `apply(text, {line})`, so the .qew source stays the single source of truth.
 import * as E from '../core/edit.js';
+import { ANIMATABLE, EASINGS, animatedProps } from '../core/animation.js';
+import { boxSpec } from '../runtime/layout.js';
 import { APPLIES } from '../core/parser.js';
 import { ASSET_MIME } from './library.js';
 
@@ -115,6 +117,8 @@ export function createEditor(o) {
       if (external) bar.dataset.external = 'true';
       inner.append(h('div', { class: `trow${owner ? ' component-child' : ''}` }, h('div', { class: 'tlabel', style: `padding-left:${8 + depth * 14}px` }, name, !external && h('span', { class: 'tbtns' }, up, down)), bar));
       if (external) name.ondblclick = null;
+      const animated = clips.find(c => c.line === selected && !c.file && !c.components?.length);
+      if (animated) drawKeyframes(inner, animated, pct);
     };
     ownTracks.forEach((t, i) => drawTrack(t, i));
     const drawComponents = (parent = null, depth = 0) => {
@@ -172,6 +176,55 @@ export function createEditor(o) {
     }
     return el;
   }
+  function drawKeyframes(inner, c, pct) {
+    for (const animation of c.animations ?? []) {
+      const bar = h('div', { class: 'bar keyframe-lane', style: 'height:26px', 'data-property': animation.property });
+      animation.keyframes.forEach((frame, index) => {
+        if (frame.time < 0 || frame.time > c.end - c.start) return;
+        const marker = h('button', { class: 'keyframe-marker', style: `left:${pct(c.start + frame.time)}`, 'data-index': index,
+          title: `${animation.property} · ${frame.time}s · ${frame.easing}. Drag to change time; double-click to show source.`,
+          'aria-label': `${animation.property} keyframe at ${frame.time}s`,
+          onclick: () => o.seek(c.start + frame.time), ondblclick: () => o.reveal?.(frame.line) }, '◆');
+        marker.onkeydown = e => {
+          if (['Delete', 'Backspace'].includes(e.key)) {
+            e.preventDefault(); e.stopPropagation(); edit(() => E.deleteKeyframe(o.getText(), c.line, animation.property, index), 'Delete keyframe');
+            (timelineEl.querySelector(`.keyframe-lane[data-property="${animation.property}"] .keyframe-marker`) ?? inspectorEl.querySelector('.animation-add select'))?.focus();
+          } else if (['ArrowLeft', 'ArrowRight'].includes(e.key)) {
+            e.preventDefault(); e.stopPropagation();
+            const step = (e.shiftKey ? .1 : 1 / tl().composition.fps) * (e.key === 'ArrowLeft' ? -1 : 1);
+            const time = Math.max(0, Math.min(c.end - c.start, frame.time + step));
+            edit(() => E.setKeyframe(o.getText(), c.line, animation.property, index, { time: E.fmtTime(time) }), 'Move keyframe');
+            timelineEl.querySelector(`.keyframe-lane[data-property="${animation.property}"] .keyframe-marker[data-index="${index}"]`)?.focus();
+          }
+        };
+        marker.onpointerdown = e => {
+          if (e.button !== 0) return;
+          e.preventDefault(); e.stopPropagation(); marker.focus();
+          const x0 = e.clientX, pps = bar.getBoundingClientRect().width / D(); let time = frame.time, moved = false;
+          const move = ev => {
+            if (Math.abs(ev.clientX - x0) < 3 && !moved) return;
+            moved = true;
+            const candidate = snap(c.start + frame.time + (ev.clientX - x0) / pps, snapTargets(c.line), pps, ev.shiftKey).t - c.start;
+            const lo = Math.max(0, (animation.keyframes[index - 1]?.time ?? -1) + .001);
+            const hi = Math.min(c.end - c.start, (animation.keyframes[index + 1]?.time ?? Infinity) - .001);
+            time = Math.max(lo, Math.min(hi, Math.round(candidate * 1000) / 1000));
+            marker.style.left = pct(c.start + time); o.seek(c.start + time);
+          };
+          const clean = () => { removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', cancel); };
+          const cancel = () => { clean(); render(); };
+          const up = () => { clean(); if (moved) {
+            edit(() => E.setKeyframe(o.getText(), c.line, animation.property, index, { time: E.fmtTime(time) }), 'Move keyframe');
+            timelineEl.querySelector(`.keyframe-lane[data-property="${animation.property}"] .keyframe-marker[data-index="${index}"]`)?.focus();
+          } else o.seek(c.start + time); };
+          addEventListener('pointermove', move); addEventListener('pointerup', up); addEventListener('pointercancel', cancel);
+        };
+        bar.append(marker);
+      });
+      bar.append(h('div', { class: 'playhead' }));
+      inner.append(h('div', { class: 'trow animation-row' }, h('div', { class: 'tlabel' }, `↳ ${animation.property}`), bar));
+    }
+  }
+
   function fadeEl(a, top, pct) {
     const len = Math.max(0.05, a.end - a.start);
     const el = h('div', { class: `fadeev${a.line === selected ? ' sel' : ''}`, 'data-line': a.line, style: `left:${pct(a.start)};width:${pct(len)};top:${top}px`,
@@ -467,16 +520,62 @@ export function createEditor(o) {
     const look = [
       c.type === 'text' && [optField('size', 'Size', { ph: 'auto', hint: 'px at the frame height' }), optField('color', 'Color', { kind: 'text', ph: '#ffffff' }), optField('font', 'Font', { kind: 'text', ph: 'system' }),
         optField('weight', 'Weight', { kind: 'text', ph: 'normal', hint: 'normal, bold or 100–900' }), flag('italic'), outlineEditor(ex, set)],
-      c.type !== 'audio' && [positionEditor(ex, set), optField('opacity', 'Opacity', { ph: '1', hint: '0–1' })],
+      c.type !== 'audio' && [positionEditor(ex, set), optField('opacity', 'Opacity', { ph: '1', hint: '0–1' }), optField('scale', 'Scale', { ph: '1' }), optField('rotation', 'Rotation', { ph: '0', hint: 'degrees' })],
       (c.type === 'image' || c.type === 'video') && [optField('fit', 'Fit', { kind: 'select', options: ['cover', 'contain', 'fill'], ph: 'cover' }), optField('width', 'Width', { kind: 'text', ph: 'full', hint: 'e.g. 40% or 400' }), optField('height', 'Height', { kind: 'text', ph: 'full' })],
     ].flat(2).filter(Boolean);
     if (look.length) sections.push(h('details', { open: true }, h('summary', {}, 'Appearance'), ...look));
+    if (c.type !== 'audio') sections.push(animationInspector(c));
     if (c.type === 'video' || c.type === 'audio') {
       sections.push(h('details', { open: true }, h('summary', {}, 'Sound'), optField('volume', 'Volume', { ph: '1', hint: '0–1' }), optField('pan', 'Pan', { ph: '0', hint: '−1 left … 1 right' }), flag('loop')));
       sections.push(h('details', {}, h('summary', {}, 'Media'), optField('from', 'Start at (in-point)', { kind: 'time', ph: '0s' }), optField('rate', 'Speed', { ph: '1', hint: '0.25–4' })));
     }
     sections.push(h('div', { class: 'iactions' }, h('button', { onclick: () => o.reveal?.(c.line) }, 'Show in source'), h('button', { onclick: duplicate }, 'Duplicate'), h('button', { class: 'danger', onclick: remove }, 'Delete')));
     inspectorEl.append(...sections);
+  }
+
+  function animationInspector(c) {
+    const section = h('details', { open: true, class: 'animation-inspector' }, h('summary', {}, 'Animation'),
+      h('div', { class: 'hint' }, 'Times are relative to this clip. Easing controls the segment arriving at a keyframe.'));
+    const ol = E.outline(o.getText());
+    for (const animation of c.animations ?? []) {
+      const property = animation.property, source = ol.at(c.line).children.find(n => n.kind === 'animation' && n.toks[1]?.text === property);
+      const group = h('fieldset', { 'data-animation': property }, h('legend', {}, property));
+      animation.keyframes.forEach((frame, index) => {
+        const toks = source.children[index].toks.map(t => t.text), count = property === 'position' ? 3 : 2;
+        const update = changes => edit(() => E.setKeyframe(o.getText(), c.line, property, index, changes), 'Edit keyframe');
+        const value = textInput(toks.slice(1, count).join(' '), v => {
+          const parts = v.split(/\s+/);
+          const parsed = property === 'position' ? { x: parseFloat(parts[0]), y: parseFloat(parts[1]) } : +v;
+          if (property === 'position' && (parts.length !== 2 || parts.some(p => !/^-?(?:\d+\.?\d*|\.\d+)%?$/.test(p)))) return o.notify('Position needs X% Y%', true);
+          if (property !== 'position' && (!v || !Number.isFinite(parsed))) return o.notify('Enter a finite number', true);
+          update({ value: parsed });
+        });
+        value.dataset.frameValue = index;
+        const time = textInput(toks[0], v => update({ time: timeIn(v) })); time.dataset.frameTime = index;
+        const easing = selectInput(frame.easing, EASINGS.map(e => [e]), v => update({ easing: v })); easing.dataset.frameEasing = index;
+        group.append(h('div', { class: 'keyframe-fields', 'data-index': index },
+          row('Time', time), row(property === 'position' ? 'X% Y%' : 'Value', value), row('Easing', easing),
+          h('button', { title: 'Seek to keyframe', onclick: () => o.seek(c.start + frame.time) }, 'Seek'),
+          h('button', { title: 'Delete keyframe', onclick: () => edit(() => E.deleteKeyframe(o.getText(), c.line, property, index), 'Delete keyframe') }, '×')));
+      });
+      group.append(h('button', { onclick: () => edit(() => E.removeAnimation(o.getText(), c.line, property), 'Remove animation') }, 'Remove animation'));
+      section.append(group);
+    }
+    const property = selectInput('position', ANIMATABLE.filter(p => p !== 'position' || !c.props.scroll).map(p => [p]), () => {});
+    section.append(h('div', { class: 'animation-add' }, property, h('button', { class: 'add-keyframe', onclick: () => {
+      const key = property.value, time = Math.round(Math.max(0, Math.min(c.end - c.start, o.getTime() - c.start)) * 1000) / 1000;
+      const props = animatedProps(c, time), animation = c.animations?.find(a => a.property === key);
+      let value = props[key] ?? (key === 'scale' || key === 'opacity' ? 1 : 0);
+      if (key === 'position' && !animation) {
+        const spec = boxSpec(c, tl().composition);
+        value = spec.full ? { x: 50, y: 50 } : { x: spec.anchor.x / tl().composition.width * 100, y: spec.anchor.y / tl().composition.height * 100 };
+      }
+      const existing = animation?.keyframes.findIndex(f => Math.abs(f.time - time) < .0005) ?? -1;
+      if (existing >= 0) return o.notify('A keyframe already exists at this time. Edit its value below.');
+      const index = animation ? animation.keyframes.filter(f => f.time < time).length : 0;
+      edit(() => E.addKeyframe(o.getText(), c.line, key, { time: E.fmtTime(time), value, easing: 'linear' }, { bpm: bpm(), index }), 'Add keyframe');
+    } }, '+ Keyframe at playhead')));
+    return section;
   }
 
   /** The editor for one `at` / `after` / `with` / `every` block header. */

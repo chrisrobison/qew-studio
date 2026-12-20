@@ -4,7 +4,7 @@ An embeddable Qew editor, live preview and compact timeline in one custom elemen
 (`core/timeline.js`) and the real renderer (`runtime/player.js`); there is no second engine and no framework. Plain ES
 modules, so it works from any static host (GitHub Pages included). All URLs are relative, so repository sub-paths are fine.
 
-**From npm or a CDN** (one classic script, about 45 KB gzipped, compiler and renderer included):
+**From npm or a CDN** (one classic script, about 53 KB gzipped, compiler and renderer included):
 
 ```html
 <script src="https://cdn.jsdelivr.net/npm/@qew-studio/qew-playground@0.5"></script>

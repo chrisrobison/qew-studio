@@ -1,4 +1,5 @@
 // Qew Core: deterministic evaluation of a normalized timeline at time t. Pure; no state, no clock.
+import { animatedProps } from './animation.js';
 import { clamp } from './time.js';
 
 const ramp = (x, d) => d > 0 ? clamp(x / d, 0, 1) : 1;
@@ -19,11 +20,11 @@ function level(clip, t) {
 }
 
 /** Opacity and volume of one clip at t. Assumes start <= t < end. */
-export function clipLevels(clip, t) {
+export function clipLevels(clip, t, props = animatedProps(clip, t - clip.start)) {
   const inT = clip.transitions.in, outT = clip.transitions.out;
   const gIn = inT ? ramp(t - clip.start, inT.duration) : 1;
   const gOut = outT ? ramp(clip.end - t, outT.duration) : 1;
-  const L = level(clip, t), p = clip.props, type = clip.type;
+  const L = level(clip, t), p = props, type = clip.type;
   // Visual crossfade: the outgoing clip stays opaque underneath while the incoming one fades in on top
   // (a true dissolve). Audio crossfade ramps both sides.
   const visOut = outT?.type === 'crossfade' ? 1 : gOut;
@@ -56,11 +57,14 @@ export function evaluate(timeline, t, context = {}) {
     for (const c of timeline.clips) {
       if (c.start > time) break; // clips are sorted by start
       if (time >= c.end) continue;
-      const { opacity, volume } = clipLevels(c, time);
+      const props = animatedProps(c, time - c.start);
+      const { opacity, volume } = clipLevels(c, time, props);
+      const position = c.animations?.some(a => a.property === 'position') ? props.position : null;
+      const motion = position || props.scale != null || props.rotation != null ? { position, scale: props.scale ?? 1, rotation: props.rotation ?? 0 } : null;
       layers.push({
         id: c.id, name: c.name, line: c.line, track: c.track, type: c.type, source: c.source, text: c.bind ? boundText(c.bind, get) : c.text,
         start: c.start, end: c.end, localTime: time - c.start, remaining: c.end - time,
-        z: z.get(c.track), opacity, volume, props: c.props,
+        z: z.get(c.track), opacity, volume, props, ...(motion ? { motion } : {}),
       });
     }
     layers.sort((a, b) => a.z - b.z || a.start - b.start);

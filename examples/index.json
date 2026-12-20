@@ -58,6 +58,46 @@
   ]
  },
  {
+  "file": "motion-graphics.qew",
+  "title": "Motion graphics",
+  "category": "Basics",
+  "thumbAt": 2.8,
+  "loop": true,
+  "description": "Clip-local keyframes animate position, scale, rotation and opacity with four easing choices.",
+  "features": [
+   "keyframes",
+   "position",
+   "scale",
+   "rotation",
+   "opacity",
+   "easing"
+  ],
+  "experiments": [
+   {
+    "label": "Slower entrance",
+    "hint": "Change the title’s arrival from 2 seconds to 3 seconds. The same curve drives seeking and exports.",
+    "edits": [
+     {
+      "find": "2s 50% 42% ease-out",
+      "replace": "3s 50% 42% ease-out"
+     }
+    ],
+    "seek": 1.5
+   },
+   {
+    "label": "Linear movement",
+    "hint": "Replace eased arrivals with linear interpolation and compare how the movement feels.",
+    "edits": [
+     {
+      "find": "ease-out",
+      "replace": "linear"
+     }
+    ],
+    "seek": 1
+   }
+  ]
+ },
+ {
   "file": "media-controls.qew",
   "title": "Media controls",
   "category": "Basics",

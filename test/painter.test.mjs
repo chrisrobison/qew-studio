@@ -13,6 +13,11 @@ const SKIP = chromePath() ? false : 'Chrome not found (set CHROME_BIN)';
 const HEAD = 'show "p"\nsize 640x360\nfps 10\nduration 6s\n';
 
 const CASES = {
+  'animated media keeps its static origin while moving, rotating and scaling': { at: 1, src: 'image "media/photo-1.jpg" width 220 height 140 position top-left\n  animate position\n    0s 20% 30%\n    2s 60% 55% ease-out\n  animate scale\n    0s .5\n    2s 1.5 ease-in\n  animate rotation\n    0s -30\n    2s 50 ease-in-out\n  animate opacity\n    0s .4\n    2s 1' },
+  'full-frame motion moves the fitted box': { at: 1, src: 'image "media/photo-1.jpg" fit contain position top\n  animate position\n    0s 40% 40%\n    2s 60% 60%\n  animate scale\n    0s .6\n    2s 1\n  animate rotation\n    0s 0\n    2s 30', tol: 2 },
+  'animated multiline text with opacity and fade': { at: .5, src: 'text "Motion\\nSecond line" size 46 fade in 1s\n  animate position\n    0s 30% 50%\n    2s 70% 50% ease-in-out\n  animate scale\n    0s .8\n    2s 1.2\n  animate rotation\n    0s -15\n    2s 15\n  animate opacity\n    0s .5\n    2s 1', tol: 2 },
+  'long offscreen text is composed before rotation': { at: 1, src: 'text "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZ" position right size 48 outline "#333" 2\n  animate position\n    0s 100% 50%\n    2s 100% 50%\n  animate rotation\n    0s 0\n    2s 100\n  animate scale\n    0s .4\n    2s .4', tol: 2 },
+  'scrolling text accepts scale and rotation': { at: 4, src: 'text "Moving scrolling text" scroll 140 position bottom size 44 scale .8 rotation -8', tol: 2 },
   // looser: a soft-wrapped centred line differs from the DOM by sub-pixel glyph advances (everything else is near-identical)
   'centred multi-line text with shadow': { tol: 3.2, at: 1, src: 'at 0s\n  image "media/bg-deck.jpg" on track bg fit cover\n  text "Line one\\nA second, somewhat longer line" size 44 color "#f1d9aa"' },
   'outlined italic right-anchored serif text': { at: 1, src: 'at 0s\n  image "media/bg-lobby.jpg" on track bg fit cover\n  text "Right side" position bottom-right size 56 font "Georgia" weight 300 italic outline "#000000" 3' },

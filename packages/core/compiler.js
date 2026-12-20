@@ -1,5 +1,6 @@
 // Qew Core, stage 1: AST -> flat, time-resolved event list (repeats expanded, references resolved,
 // pool choices made). Stage 2 (timeline.js) turns events into the normalized timeline.
+import { animationSeconds } from './animation.js';
 import { seconds, fail } from './time.js';
 import { DEFAULT_TRACK } from './parser.js';
 import { link } from './link.js';
@@ -104,6 +105,14 @@ export function compile(source, { seed = 'demo', horizon = source.duration, para
         if (n.choose) item.source = pick(doc.pools[n.source], seed, id);
         if (n.op === 'text' && n.choose) { item.value = item.source; item.source = null; }
         for (const k of ['span', 'fadeIn', 'fadeOut', 'crossfade', 'from']) if (n[k] != null) item[k] = sec(n[k]);
+        if (n.animations) item.animations = n.animations.map(animation => {
+          const keyframes = animation.keyframes.map(frame => ({ ...frame, time: animationSeconds(frame.time, doc.bpm) }));
+          for (let i = 0; i < keyframes.length; i++) {
+            if (!Number.isFinite(keyframes[i].time)) fail(keyframes[i].line, 'keyframe time must be finite', n.file);
+            if (i && keyframes[i].time <= keyframes[i - 1].time) fail(keyframes[i].line, 'keyframe times must be strictly increasing', n.file);
+          }
+          return { ...animation, keyframes };
+        });
         item.kind = kindOf(item);
         item.track ??= DEFAULT_TRACK[item.kind];
       }

@@ -1,4 +1,5 @@
 // Qew Core: source text -> abstract syntax tree. Indentation-based, strict, line-numbered errors.
+import { ANIMATABLE, parseKeyframe } from './animation.js';
 import { seconds, isTime, fail } from './time.js';
 
 // --- Lexer -------------------------------------------------------------------------------------
@@ -9,7 +10,7 @@ export function lex(s) {
   const out = [];
   for (const [t] of s.matchAll(TOKEN)) {
     if (/^#(\s|$)/.test(t)) break;
-    if (/^(ms|s|m|h|bars?)$/.test(t) && /^\d+(?:\.\d+)?$/.test(out.at(-1) || '')) out[out.length - 1] += t;
+    if (/^(ms|s|m|h|bars?)$/.test(t) && /^-?\d+(?:\.\d+)?$/.test(out.at(-1) || '')) out[out.length - 1] += t;
     else out.push(t);
   }
   return out;
@@ -21,7 +22,7 @@ export function lexSpans(s) {
     const t = m[0], start = m.index, end = start + t.length;
     if (/^#(\s|$)/.test(t)) break;
     const prev = out.at(-1);
-    if (/^(ms|s|m|h|bars?)$/.test(t) && prev && /^\d+(?:\.\d+)?$/.test(prev.text)) { prev.text += t; prev.end = end; }
+    if (/^(ms|s|m|h|bars?)$/.test(t) && prev && /^-?\d+(?:\.\d+)?$/.test(prev.text)) { prev.text += t; prev.end = end; }
     else out.push({ text: t, start, end });
   }
   return out;
@@ -107,11 +108,12 @@ export const APPLIES = {
   volume: ['audio', 'video'], loop: ['audio', 'video'],
   fit: ['video', 'image'], width: ['video', 'image'], height: ['video', 'image'],
   size: ['text'], color: ['text'],
+  scale: ['video', 'image', 'text'], rotation: ['video', 'image', 'text'],
   position: ['video', 'image', 'text'], opacity: ['video', 'image', 'text'],
   from: ['audio', 'video'], rate: ['audio', 'video'], pan: ['audio'], curve: ['audio', 'video'],
   font: ['text'], weight: ['text'], italic: ['text'], outline: ['text'], scroll: ['text'],
 };
-const OPTIONS = new Set(['on', 'as', 'duration', 'volume', 'loop', 'fade', 'crossfade', 'position', 'size', 'width', 'height', 'color', 'opacity', 'fit', 'from', 'rate', 'pan', 'curve', 'font', 'weight', 'italic', 'outline', 'scroll', 'class']);
+const OPTIONS = new Set(['on', 'as', 'duration', 'volume', 'loop', 'fade', 'crossfade', 'position', 'size', 'width', 'height', 'color', 'opacity', 'fit', 'from', 'rate', 'pan', 'curve', 'font', 'weight', 'italic', 'outline', 'scroll', 'class', 'scale', 'rotation']);
 const CLASS_LIST = /^-?[A-Za-z_][\w-]*(?:\s+-?[A-Za-z_][\w-]*)*$/;
 
 function parseOptions(node, args, line) {
@@ -135,6 +137,11 @@ function parseOptions(node, args, line) {
         break;
       case 'duration': set('span', time(args[i++], line, w), 'duration'); break;
       case 'volume': set('volume', num(args[i++], line, w, 0, 1)); break;
+      case 'scale': case 'rotation': {
+        const value = num(args[i++], line, w, w === 'scale' ? 0 : -Infinity);
+        if (!Number.isFinite(value)) fail(line, `${w} needs a finite number`);
+        set(w, value); break;
+      }
       case 'opacity': set('opacity', num(args[i++], line, w, 0, 1)); break;
       case 'size': set('size', num(args[i++], line, w, 1)); break;
       case 'scroll': set('scroll', num(args[i++], line, w, 1)); break; // pixels per second, right to left
@@ -307,6 +314,23 @@ export function parse(source, { module = false } = {}) {
     if (parent.type === 'pool') {
       if (words.length !== 1 || !isQuoted(words[0])) fail(line, 'pool entries must be quoted strings');
       parent.items.push(str(words[0], line));
+      continue;
+    }
+    if (parent.type === 'animation') {
+      if (parent.frameIndent != null && indent !== parent.frameIndent) fail(line, 'keyframes must have the same indentation');
+      parent.frameIndent = indent;
+      const frame = { words, line };
+      if (!words.some(isRefToken)) parseKeyframe(parent.animation.property, words, line);
+      parent.animation.frames.push(frame);
+      continue;
+    }
+    if (parent.type === 'clip' && op === 'animate') {
+      if (parent.node.op === 'audio') fail(line, 'audio clips cannot have visual animations');
+      if (words.length !== 2 || !ANIMATABLE.includes(words[1])) fail(line, `expected animate ${ANIMATABLE.join('|')}`);
+      const node = parent.node; node.animations ??= [];
+      if (node.animations.some(a => a.property === words[1])) fail(line, `duplicate animation '${words[1]}'`);
+      const animation = { property: words[1], line, frames: [] }; node.animations.push(animation);
+      stack.push({ type: 'animation', animation, indent });
       continue;
     }
     if (parent.type === 'clip') { // property line: one or more options for the clip above

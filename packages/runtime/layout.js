@@ -3,10 +3,8 @@
 // into CSS, and the canvas painter (painter.js, used for file renders and thumbnails) turns the same spec into
 // rectangles and text runs, so both put the same thing in the same place.
 
-export const ANCHORS = { // [x%, y%, text-align]
-  center: [50, 50, 'center'], top: [50, 0, 'center'], bottom: [50, 100, 'center'], left: [0, 50, 'left'], right: [100, 50, 'right'],
-  'top-left': [0, 0, 'left'], 'top-right': [100, 0, 'right'], 'bottom-left': [0, 100, 'left'], 'bottom-right': [100, 100, 'right'],
-};
+import { POSITION_ANCHORS } from '../core/animation.js';
+export const ANCHORS = POSITION_ANCHORS;
 export const TEXT_DEFAULTS = { size: 48, color: '#ffffff', weight: 700 };
 export const TEXT = { lineHeight: 1.1, maxWidth: 0.9, fallback: 'system-ui, sans-serif', shadow: { x: 0, y: 2, blur: 14, color: 'rgba(0,0,0,.55)' } };
 const MARGIN = 0.03; // of the shorter side: where an edge anchor (0% or 100%) sits relative to the frame edge
@@ -17,18 +15,18 @@ const MARGIN = 0.03; // of the shorter side: where an edge anchor (0% or 100%) s
  *  - otherwise: { full: false, anchor: {x, y} px, origin: [x%, y%] (the point of the box that sits on the anchor),
  *                 width, height (px, null = automatic), fit, align }
  */
-export function boxSpec(clip, { width: W, height: H }) {
+export function boxSpec(clip, { width: W, height: H }, position = null) {
   const p = clip.props;
   const named = typeof p.position === 'string';
   const [ax, ay, align] = named ? ANCHORS[p.position] : [p.position.x, p.position.y, 'center'];
   if (clip.type !== 'text' && p.width == null && p.height == null) {
-    return { full: true, rect: { x: 0, y: 0, w: W, h: H }, fit: p.fit, objectPosition: named ? [ax, ay] : null };
+    return { full: true, rect: { x: position ? W * position.x / 100 - W / 2 : 0, y: position ? H * position.y / 100 - H / 2 : 0, w: W, h: H }, fit: p.fit, objectPosition: named ? [ax, ay] : null };
   }
   const m = Math.round(Math.min(W, H) * MARGIN);
   const inset = (pct, edge, size) => pct === 0 ? edge : pct === 100 ? size - edge : size * pct / 100;
   const dim = (v, size) => v == null ? null : /%$/.test(v) ? size * parseFloat(v) / 100 : Number(v);
   return {
-    full: false, anchor: { x: inset(ax, m, W), y: inset(ay, m, H) }, origin: [ax, ay], align,
+    full: false, anchor: position ? { x: W * position.x / 100, y: H * position.y / 100 } : { x: inset(ax, m, W), y: inset(ay, m, H) }, origin: [ax, ay], align,
     width: dim(p.width, W), height: dim(p.height, H), fit: p.fit,
   };
 }
@@ -68,3 +66,9 @@ export const scrollX = (pxPerSecond, { width: W }, t) => W - pxPerSecond * t;
 
 /** Zero-specificity defaults for text clips that carry a class, so the stylesheet's own rules always win over them. */
 export const textBaseCss = () => `:where(.qew-text){font-size:${TEXT_DEFAULTS.size}px;color:${TEXT_DEFAULTS.color};font-weight:${TEXT_DEFAULTS.weight};font-style:normal;font-family:${TEXT.fallback};text-shadow:${TEXT.shadow.x}px ${TEXT.shadow.y}px ${TEXT.shadow.blur}px ${TEXT.shadow.color}}`;
+
+/** Anchor used by both renderers for scale and rotation. Position animation never changes the box origin. */
+export function transformPivot(spec, clip, composition, localTime) {
+  if (spec.full) return { x: spec.rect.x + spec.rect.w / 2, y: spec.rect.y + spec.rect.h / 2 };
+  return { x: clip.props.scroll ? scrollX(clip.props.scroll, composition, localTime) : spec.anchor.x, y: spec.anchor.y };
+}

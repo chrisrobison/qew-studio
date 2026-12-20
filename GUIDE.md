@@ -473,3 +473,39 @@ at 0s
 ```
 
 Text controls apply as you type. Finish number and JSON fields to apply them; invalid values show an error. Reset uses the source defaults. For export, thumbnails and video, **Current live values** captures the look on screen, while **Source defaults** uses the saved starting values. Later live changes do not alter an output job already in progress.
+
+## Animate a clip
+
+Start with the **Motion graphics** gallery example, or add a block under any visual clip:
+
+```qew
+text "Welcome aboard" duration 5s position center
+  animate position
+    0s 50% 110%
+    2s 50% 50% ease-out
+  animate scale
+    0s .7
+    2s 1 ease-out
+  animate rotation
+    0s -15
+    2s 0 ease-in-out
+  animate opacity
+    0s 0
+    1s 1
+```
+
+These times count from the clip’s start. At two seconds the title has arrived; it holds there until the clip ends.
+Easing is written on the arriving key: `linear` for constant speed, `ease-in` to accelerate, `ease-out` to decelerate,
+and `ease-in-out` for a smooth start and finish. Rotation uses degrees; scale 1 is original size; opacity 0 is invisible.
+Position is the anchor’s X/Y percentage of the composition. The static `position center` keeps the title centered on it.
+
+In Studio, select the clip and open **Animation**. Choose a property and click **+ Keyframe at playhead**;
+move to another time, add a second key, and edit its value and easing. The inspector uses clip-local times,
+while diamonds sit at their absolute timeline positions. Drag a diamond to retime it, click to seek, or double-click
+to reveal the source line. Arrow keys move a focused diamond one frame; Delete removes that key. Undo restores it.
+The source always records the change. To edit shared motion, expand the component and open its source clip.
+
+Moving a clip carries its animation. Trimming or splitting keeps the motion at the same point by shifting keyframe
+times; negative keys after a trim are intentional. First and last values hold outside their range, and keys beyond the
+end do not make the clip longer. Position animation cannot be combined with `scroll`; scale, rotation and opacity can.
+HTML export, thumbnails and video rendering use the same motion seen while scrubbing the preview.

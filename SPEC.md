@@ -78,6 +78,7 @@ Options may be written inline, as indented property lines under the command, or 
 | `volume 0..1` | audio, video | base volume (default 1) |
 | `loop` | audio, video | loop the media for the clip's lifetime |
 | `opacity 0..1` | visuals | base opacity (default 1) |
+| `scale N`, `rotation N` | visuals | finite uniform scale ≥ 0 (default 1), rotation in degrees (default 0) |
 | `fade in T [out T]`, `fade out T` | all | fade-in / fade-out ramps |
 | `crossfade T` | all | overlap with the clip being replaced (4.5); cannot combine with `fade in` |
 | `position P` | visuals | `center top bottom left right top-left top-right bottom-left bottom-right`, or `X% Y%` |
@@ -182,9 +183,52 @@ image, text : opacity = props.opacity · L(t) · gIn · gOutVis
 ```
 `gOutVis` is 1 for a crossfading outgoing visual, otherwise `gOut`. `g` is the identity, or `x → sin(x·π/2)` for `curve equal-power`.
 
+### 4.8 Keyframe animation
+
+Visual clips (text, image, video) accept one indented `animate PROPERTY` block per property. Audio clips do not.
+
+```qew
+text "Move" duration 4s position center
+  animate position
+    0s 50% 110%
+    2s 50% 50% ease-out
+  animate scale
+    0s .5
+    2s 1 ease-in-out
+  animate rotation
+    0s -20
+    2s 0
+  animate opacity
+    0s 0
+    1s 1 ease-in
+```
+
+Each line is `TIME VALUE [EASING]`; position uses `TIME X% Y% [EASING]`. One or more keyframes are required;
+all frame lines in a block have the same indentation. Times are relative to the clip start, use normal Qew units
+(including bars at the entry composition BPM), and must be finite and strictly increasing after conversion.
+Signed times are accepted, including pre-roll keys before zero. Keys may lie beyond the clip end; they do not extend its lifetime.
+Whole-token compile-time `$ref` parameters/constants work in frame times, values and easing names; runtime variables do not.
+
+Scale is a finite nonnegative multiplier; zero hides the geometry. Rotation is finite degrees with explicit unwrapped
+values: `0` to `360` makes one turn. Opacity is in [0,1]. Position requires finite percentages, may be offscreen,
+and moves the anchor in composition coordinates. The clip's static `position` still determines its box origin and text
+alignment, so these do not drift as it moves. Named edge margins apply to static positions; animated coordinates are exact percentages.
+Full-frame media move their entire fitted box, with the animated coordinate identifying its center. Scale and rotation
+act around the anchor (the center for full-frame media). Rotation is applied after uniform scale. Scrolling text may
+animate scale, rotation and opacity; combining `scroll` with animated position is an error.
+
+Easing belongs to the **arriving** keyframe and defaults to `linear`. For segment progress u clamped to [0,1]:
+`linear = u`; `ease-in = u²`; `ease-out = 1-(1-u)²`; `ease-in-out = 2u²` below .5, else `1-2(1-u)²`.
+The first/last value holds before/after the keyed range; a single key holds throughout. Animated values replace
+static values. Opacity then multiplies existing fades and track automation; it does not change audio gain.
+The pure evaluator supplies effective `layer.props` plus optional `layer.motion` (position, scale, rotation).
+DOM playback, exact seeking, canvas thumbnails and both video render paths use this evaluation, without CSS tween clocks.
+Moving or reusing a clip carries its local animation. Start trims and the second half of a split shift all keyframe times,
+retaining pre-roll and future keys so an eased segment is preserved exactly.
+
 ## 5. The Timeline IR
 
-Plain JSON, `format: "qew-timeline"`, `version: "0.5"` (players also accept 0.2 to 0.4, and the format name `"cue-timeline"` that versions up to 0.4 wrote before the language was renamed Cue to Qew; v0.5 only adds `variables` and the clip fields `bind` and `file`):
+Plain JSON, `format: "qew-timeline"`, `version: "0.5"` (players also accept 0.2 to 0.4, and the format name `"cue-timeline"` that versions up to 0.4 wrote before the language was renamed Cue to Qew; v0.5 adds `variables` and optional clip fields including `bind`, `file`, `components` and `animations`):
 
 ```jsonc
 {
@@ -209,6 +253,10 @@ Plain JSON, `format: "qew-timeline"`, `version: "0.5"` (players also accept 0.2 
 `source` is the path exactly as authored; resolving it (relative to the `.qew` file, the page, or an asset map) is the
 renderer's job. A renderer may ignore `warnings`. `evaluate(timeline, t, context?)` (`context = { variables }`, §10.4) returns `{ time, duration, ended, layers }`
 with each layer's `opacity`, `volume`, `localTime`, `props`, in paint order.
+
+Animated clips optionally carry `animations: [{ property, line, keyframes: [{ time, value, easing, line }] }]`.
+Frame times are clip-local seconds. Values are numbers, or `{x,y}` percentages for position. Unanimated clips omit
+this field; static scale/rotation are optional properties with renderer defaults 1/0. Existing IR remains readable.
 
 ## 6. Web runtime
 
@@ -309,6 +357,12 @@ an invalid one. Moving a clip rewrites the timing of the block it is alone in (`
 block holds other items the clip is split into a block of its own, so neighbours stay put. `studio/editor.js` is only UI on
 top of this. Notes: a track plays one clip at a time, so a clip's compiled end can be cut short by the next clip on its track;
 trimming and splitting use the compiled end. Clips generated by `every` are not edited directly, and the editor has no controls for the v0.5 constructs (`const`, `param`, `var`, `$` references, `sequence`/`use`, include declarations) or for `scroll`, `class` and `css`: these are edited in the source.
+
+The Animation inspector adds a keyframe at the playhead and edits local time, value and incoming easing.
+Selected clips expose one timeline lane per animated property. Drag a diamond to retime it (Shift bypasses snapping),
+click to seek, or double-click to reveal its source. Focused diamonds accept arrow keys (one frame, Shift = .1s)
+and Delete/Backspace to remove that key. Deleting the last key removes its block. Invalid edits leave the source unchanged.
+All animation edits use source history and undo/redo, including edits made in a shared component source buffer.
 
 ### 8.3 Component groups and source buffers
 
@@ -423,7 +477,7 @@ State documents use `{ format: "qew-live-states", version: 1, project: ID, state
 
 * Fade and crossfade curves beyond linear/equal-power; per-clip audio effects; `pan` for a video's soundtrack.
 * Text: alignment, background boxes, per-letter animation; interaction triggers.
-* **Deferred (not scheduled).** The rest of the original v0.5 plan was set aside to keep the language small: `region` and a shared styling system, shapes, `marquee`, generic `animate` with keyframes, `duration infinite` and recurring schedules, independent component timelines, runtime batch updates, component/trigger APIs and event-log orchestration, `when`/`transition`, clock binding, event-log replay, transparent export, external data/control integrations, and a set of correctness changes. What v0.5 does include is §10 (values, sequences, includes) and the Studio Library.
+* **Deferred (not scheduled).** The rest of the original v0.5 plan was set aside to keep the language small: `region` and a shared styling system, shapes, `marquee`, `duration infinite` and recurring schedules, independent component timelines, runtime batch updates, component/trigger APIs and event-log orchestration, `when`/`transition`, clock binding, event-log replay, transparent export, external data/control integrations, and a set of correctness changes. Implemented additions include §4.8 (keyframe animation), §10 (values, sequences, includes, live controls) and the Studio Library.
 * Studio: presets of whole sequences (the Components shelf is implemented).
 * GIF/image-sequence render targets, hardware-accelerated encoding, parallel frame rendering.
 * Uploading browser-only media to the render server; render queues and multiple concurrent renders.
