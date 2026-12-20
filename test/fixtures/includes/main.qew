@@ -1,0 +1,10 @@
+show "Included components"
+size 320x180
+duration 24s
+include "overlays/card.qew" as card
+at 3s
+  display card as first
+    param label "First"
+at 12s
+  display card as second
+    param label "Second"

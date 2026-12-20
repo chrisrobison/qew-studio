@@ -26,4 +26,6 @@ Install instead of using a CDN: `npm install @qew-studio/qew-player`, then `impo
 `timeline`, `assets`, `baseUrl`; events `ready`, `timeupdate`, `play`, `pause`, `seeked`, `ended`, `stalled`, `resumed`, `error`,
 `autoplayblocked`. Media paths resolve relative to the `.qew` URL (or the page for inline scripts). Types are included.
 
+Includes are loaded recursively before `ready`, relative to each declaring file and restricted to the entry file’s HTTP(S) origin. Components are expanded into one parent-clock timeline. For inline source, set `baseUrl` to the source file URL (or a directory URL) before calling `load({ source })`. Include errors carry `message`, `file`, `line` and `fatal`; precompiled timelines need no source files.
+
 Language, editor (Qew Studio), examples and HTML/video export: https://github.com/chrisrobison/qew-studio · https://chrisrobison.github.io/qew-studio/

@@ -14,8 +14,8 @@ export const readRuntimeSource = rel => readFile(join(ROOT, rel), 'utf8');
  * @returns {Promise<{html:string, files:string[], warnings:object[], missing:object[], mode:string}>}
  * Throws QewError for source errors and Error('missing assets') (with .missing) unless allowMissing.
  */
-export async function buildPresentation({ input, output, embed = false, assetsDir = false, runtimeUrl, allowMissing = false, seed, params, controls = true, autohide = false, autoplay = false, loop = false, muted = false, webAudio = false, root }) {
-  const { timeline } = await compileFile(input, { seed, params, root });
+export async function buildPresentation({ input, output, embed = false, assetsDir = false, runtimeUrl, allowMissing = false, seed, params, controls = true, autohide = false, autoplay = false, loop = false, muted = false, webAudio = false, root, sources }) {
+  const { timeline } = await compileFile(input, { seed, params, root, sources });
   const { found, missing } = await resolveFromDisk(timeline, dirname(resolve(input)), { root });
   if (missing.length && !allowMissing) {
     const err = new Error(`missing assets:\n${missing.map(m => `  ${m.source} (line ${m.lines.join(', ')}): ${m.reason}`).join('\n')}`);

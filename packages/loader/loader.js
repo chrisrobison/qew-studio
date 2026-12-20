@@ -16,27 +16,30 @@ const dirOf = p => p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '';
  * @param canonical optional async (relativePath) => string identity (e.g. realpath) so two spellings of one file are one file
  * @returns {Promise<{ doc, files: string[] }>}  `doc` is the parsed entry with every include's `.module` attached
  */
-export async function loadDocument(entry, { read, canonical = async p => p } = {}) {
+export async function loadDocument(entry, { read, canonical = async p => new URL(p, 'https://qew.invalid/').href } = {}) {
   if (typeof read !== 'function') throw new TypeError('loadDocument needs a read(path) function');
   const name = typeof entry === 'string' ? entry : entry.name;
-  const cache = new Map(), files = [name];
+  const cache = new Map(), files = [name], labels = new Map();
   const entryText = typeof entry === 'string' ? await read(name) : entry.text;
   const root = parse(entryText);
   root.file = null; root.dir = '';
-  const rootKey = await canonical(name);
+  const rootKey = await canonical(name); labels.set(rootKey, name);
 
   async function resolveIncludes(doc, chain, ownerFile) {
     for (const inc of doc.includes) {
       const rel = joinPath(doc.dir, inc.path);
-      const key = await canonical(rel);
+      let key;
+      try { key = await canonical(rel); }
+      catch (err) { throw new QewError(inc.line, `cannot include "${inc.path}": ${err.message}`, ownerFile); }
+      if (!labels.has(key)) labels.set(key, rel);
       const cycleAt = chain.indexOf(key);
-      if (cycleAt >= 0) throw new QewError(inc.line, `circular include: ${[...chain.slice(cycleAt), key].map(k => k === rootKey ? name : k).join(' → ')}`, ownerFile);
+      if (cycleAt >= 0) throw new QewError(inc.line, `circular include: ${[...chain.slice(cycleAt), key].map(k => labels.get(k) ?? k).join(' → ')}`, ownerFile);
       let mod = cache.get(key);
       if (!mod) {
         let text;
         try { text = await read(rel); } catch (err) {
           const why = err?.code === 'ENOENT' || err?.status === 404 ? 'file not found' : err?.code === 'ESCAPE' ? 'outside the project root' : (err?.message ?? String(err));
-          throw new QewError(inc.line, `cannot include "${inc.path}" (${rel}): ${why}`, ownerFile);
+          throw new QewError(inc.line, `cannot include "${inc.path}" (${rel}): ${why}; include chain: ${[...chain, key].map(k => labels.get(k) ?? k).join(' → ')}`, ownerFile);
         }
         try { mod = parse(text, { module: true }); } catch (err) {
           if (err instanceof QewError) throw new QewError(err.line, err.detail, rel);
@@ -65,9 +68,10 @@ export function fetchReader(base, fetchImpl = globalThis.fetch) {
   const b = new URL(base, globalThis.location?.href);
   return async rel => {
     const url = new URL(rel, b);
-    if (url.origin !== b.origin) throw Object.assign(new Error(`${rel} is on another origin`), { code: 'ESCAPE' });
+    if (!/^https?:$/.test(url.protocol) || url.origin !== b.origin) throw Object.assign(new Error(`${rel} is on another origin`), { code: 'ESCAPE' });
     const res = await fetchImpl(url);
     if (!res.ok) throw Object.assign(new Error(`HTTP ${res.status}`), { status: res.status });
+    if (res.url && new URL(res.url).origin !== b.origin) throw Object.assign(new Error(`${rel} redirected to another origin`), { code: 'ESCAPE' });
     return res.text();
   };
 }

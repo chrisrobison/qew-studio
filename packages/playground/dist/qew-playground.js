@@ -601,12 +601,13 @@ const compatible = (want, got) => want === got || (TEXTY.has(want) && TEXTY.has(
 // Join a path relative to the file that declared it onto the entry file's directory (posix, no I/O).
 function joinPath(dir, p) {
   if (!dir || /^([a-z][a-z0-9+.-]*:|\/|#)/i.test(p)) return p;
+  if (/^[a-z][a-z0-9+.-]*:/i.test(dir)) return new URL(p, dir + '/').href;
   const out = [];
   for (const seg of `${dir}/${p}`.split('/')) {
     if (!seg || seg === '.') continue;
     if (seg === '..' && out.length && out.at(-1) !== '..') out.pop(); else out.push(seg);
   }
-  return out.join('/');
+  return (dir.startsWith('/') ? '/' : '') + out.join('/');
 }
 
 const E = (line, msg, file) => fail(line, msg, file ?? null);
@@ -895,7 +896,11 @@ function expandDisplay(ctx, n, scope) {
     for (const [name, items] of Object.entries(mod.doc.pools)) ctx.pools[inner.poolPrefix + name] = items;
     for (const [name, t] of Object.entries(mod.doc.tracks)) ctx.tracks[inner.trackPrefix + name] = t;
     registerVars(ctx, inner);
-    return wrap(expandNodes(ctx, mod.doc.nodes, inner, scope.file), n.line, scope.file);
+    const wrapped = wrap(expandNodes(ctx, mod.doc.nodes, inner, scope.file), n.line, scope.file);
+    wrapped.component = { name: scope.namePrefix + inst, module: n.module, file: mod.file,
+      ownerFile: scope.file, line: n.line, trackPrefix: inner.trackPrefix,
+      params: Object.fromEntries([...overrides].map(([key, v]) => [key, v.value])) };
+    return wrapped;
   } finally { ctx.depth--; }
 }
 
@@ -978,6 +983,7 @@ function compile(source, { seed = 'demo', horizon = source.duration, params } = 
   const doc = source.linked ? source : link(source, { params });
   const sec = t => seconds(t, doc.bpm), result = [];
   let order = 0;
+  const components = [];
 
   // 1. Static index: parent links, enclosing repeats, named events. Then validate.
   const info = new Map(), named = new Map();
@@ -1038,19 +1044,27 @@ function compile(source, { seed = 'demo', horizon = source.duration, params } = 
   }
 
   // 3. Expand repeats and emit events.
-  function visit(nodes, path, iters) {
+  function visit(nodes, path, iters, ancestry = []) {
     for (const [j, n] of nodes.entries()) {
       const id = `${path}/${j}`;
-      if (n.type === 'at') { visit(n.children, id, iters); continue; }
+      if (n.type === 'at') {
+        let parents = ancestry;
+        if (n.component) {
+          components.push({ ...n.component, id, parent: ancestry.at(-1) ?? null, start: start(n, iters) });
+          parents = [...ancestry, id];
+        }
+        visit(n.children, id, iters, parents); continue;
+      }
       if (n.type === 'every') {
         const period = sec(n.time);
         if (period <= 0) fail(n.line, 'repeat period must be positive', n.file);
         const t0 = start(n, iters);
-        for (let k = 0; t0 + k * period < horizon && k < 10000; k++) visit(n.children, `${id}:${k}`, new Map(iters).set(n, k));
+        for (let k = 0; t0 + k * period < horizon && k < 10000; k++) visit(n.children, `${id}:${k}`, new Map(iters).set(n, k), ancestry);
         continue;
       }
       const t = start(n, iters);
       const item = { ...n, start: t, order: order++, id };
+      if (ancestry.length) item.components = ancestry;
       if (n.op === 'fade') item.duration = sec(n.duration);
       else {
         if (n.choose) item.source = pick(doc.pools[n.source], seed, id);
@@ -1063,6 +1077,7 @@ function compile(source, { seed = 'demo', horizon = source.duration, params } = 
     }
   }
   visit(doc.nodes, 'root', new Map());
+  Object.defineProperty(result, 'components', { value: components });
   Object.defineProperty(result, 'doc', { value: doc }); // lets the v0.1 stateAt(events, t) adapter find the duration
   return result.sort((a, b) => a.start - b.start || a.order - b.order);
 }
@@ -1199,6 +1214,7 @@ function buildTimeline(events, source) {
     if (e.class) { clip.class = e.class; clip.set = Object.keys(DEFAULTS[type]).filter(k => e[k] !== undefined); } // `set`: the properties the script gave explicitly; the rest are left to the stylesheet
     if (e.bind) clip.bind = e.bind;
     if (e.file) clip.file = e.file;
+    if (e.components) clip.components = e.components;
     return clip;
   });
 
@@ -1206,6 +1222,9 @@ function buildTimeline(events, source) {
     format: TIMELINE_FORMAT, version: TIMELINE_VERSION,
     composition: { title: doc.title, width: doc.width, height: doc.height, fps: doc.fps, duration: D, bpm: doc.bpm, key: doc.key, stopAt, ...(doc.css?.length ? { css: doc.css.map(({ path, line }) => ({ path, line })) } : {}) },
     variables: doc.variables ?? {}, tracks, clips, warnings,
+    ...(events.components?.length ? { components: events.components.filter(c => c.start < limit).map(c => ({ ...c,
+      end: Math.max(c.start, ...clips.filter(k => k.components?.includes(c.id)).map(k => k.end)),
+    })) } : {}),
   };
 }
 
@@ -1216,6 +1235,87 @@ function compileTimeline(sourceOrDoc, opts = {}) {
   return buildTimeline(events, doc);
 }
 return { TIMELINE_FORMAT, TIMELINE_VERSION, seedFor, buildTimeline, compileTimeline };
+})();
+
+// --- loader/loader.js
+const { loadDocument, compileProject, fetchReader } = (() => {
+// Qew loader layer: finds, reads and parses the files an entry file includes. The core stays pure and synchronous;
+// everything that touches a file system or the network lives behind the `read` function you pass in.
+//
+//   const doc = await loadDocument('main.qew', { read: rel => text })   // rel = path relative to the entry file's folder
+//   const timeline = compileTimeline(doc, { params })                   // core, synchronous
+//
+// Every parsed document carries `file` (path relative to the entry's folder, posix; null for the entry itself) and
+// `dir` (its folder), which the linker uses to resolve media relative to the file that names it and to label errors.
+
+const dirOf = p => p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '';
+
+/**
+ * @param entry  the entry file's name (e.g. 'main.qew') or { name, text } when you already have its text
+ * @param read   async (relativePath) => string. Resolves against the entry's folder; throws on missing/forbidden.
+ * @param canonical optional async (relativePath) => string identity (e.g. realpath) so two spellings of one file are one file
+ * @returns {Promise<{ doc, files: string[] }>}  `doc` is the parsed entry with every include's `.module` attached
+ */
+async function loadDocument(entry, { read, canonical = async p => new URL(p, 'https://qew.invalid/').href } = {}) {
+  if (typeof read !== 'function') throw new TypeError('loadDocument needs a read(path) function');
+  const name = typeof entry === 'string' ? entry : entry.name;
+  const cache = new Map(), files = [name], labels = new Map();
+  const entryText = typeof entry === 'string' ? await read(name) : entry.text;
+  const root = parse(entryText);
+  root.file = null; root.dir = '';
+  const rootKey = await canonical(name); labels.set(rootKey, name);
+
+  async function resolveIncludes(doc, chain, ownerFile) {
+    for (const inc of doc.includes) {
+      const rel = joinPath(doc.dir, inc.path);
+      let key;
+      try { key = await canonical(rel); }
+      catch (err) { throw new QewError(inc.line, `cannot include "${inc.path}": ${err.message}`, ownerFile); }
+      if (!labels.has(key)) labels.set(key, rel);
+      const cycleAt = chain.indexOf(key);
+      if (cycleAt >= 0) throw new QewError(inc.line, `circular include: ${[...chain.slice(cycleAt), key].map(k => labels.get(k) ?? k).join(' → ')}`, ownerFile);
+      let mod = cache.get(key);
+      if (!mod) {
+        let text;
+        try { text = await read(rel); } catch (err) {
+          const why = err?.code === 'ENOENT' || err?.status === 404 ? 'file not found' : err?.code === 'ESCAPE' ? 'outside the project root' : (err?.message ?? String(err));
+          throw new QewError(inc.line, `cannot include "${inc.path}" (${rel}): ${why}; include chain: ${[...chain, key].map(k => labels.get(k) ?? k).join(' → ')}`, ownerFile);
+        }
+        try { mod = parse(text, { module: true }); } catch (err) {
+          if (err instanceof QewError) throw new QewError(err.line, err.detail, rel);
+          throw err;
+        }
+        mod.file = rel; mod.dir = dirOf(rel);
+        cache.set(key, mod); files.push(rel);
+        await resolveIncludes(mod, [...chain, key], rel);
+      }
+      inc.module = mod;
+    }
+  }
+  await resolveIncludes(root, [rootKey], null);
+  return { doc: root, files };
+}
+
+/** Load and compile in one step. `opts` are compileTimeline options ({ params, seed, ... }). */
+async function compileProject(entry, { read, canonical, ...opts } = {}) {
+  const { doc, files } = await loadDocument(entry, { read, canonical });
+  const timeline = compileTimeline(doc, opts);
+  return { timeline, files, doc };
+}
+
+/** A `read` for browsers: fetches `rel` relative to `base` and refuses other origins. */
+function fetchReader(base, fetchImpl = globalThis.fetch) {
+  const b = new URL(base, globalThis.location?.href);
+  return async rel => {
+    const url = new URL(rel, b);
+    if (!/^https?:$/.test(url.protocol) || url.origin !== b.origin) throw Object.assign(new Error(`${rel} is on another origin`), { code: 'ESCAPE' });
+    const res = await fetchImpl(url);
+    if (!res.ok) throw Object.assign(new Error(`HTTP ${res.status}`), { status: res.status });
+    if (res.url && new URL(res.url).origin !== b.origin) throw Object.assign(new Error(`${rel} redirected to another origin`), { code: 'ESCAPE' });
+    return res.text();
+  };
+}
+return { loadDocument, compileProject, fetchReader };
 })();
 
 // --- runtime/mixer.js
@@ -2093,6 +2193,8 @@ const { QewPlaygroundElement } = (() => {
 
 
 
+
+
 const PG_CSS = `
 :host{display:block;container-type:inline-size;--bg:#12161d;--pane:#1a1f29;--edge:#313947;--fg:#e8edf5;--fg2:#9da9b9;--accent:#e7b958;--ok:#7bd88f;--bad:#ff8585;--warn:#f2c14e;--ed:#0d1016;--radius:12px;color:var(--fg);font:14px/1.45 system-ui,sans-serif}
 :host([theme=light]){--bg:#fbfaf7;--pane:#efece5;--edge:#cfc8bb;--fg:#1c232d;--fg2:#5d6773;--accent:#a8731a;--ok:#1f7a3a;--bad:#b3261e;--warn:#8a6100;--ed:#ffffff}
@@ -2296,6 +2398,8 @@ class QewPlaygroundElement extends HTMLElement {
   /** Load a `.qew` file by URL, replacing the source; it becomes the new "original" for Reset. */
   async load(url) {
     const gen = ++this._loadGen;
+    if (!this._built) this._build();
+    this._booted = true;
     this._showMsg('Loading…');
     try {
       const abs = new URL(url, document.baseURI), res = await fetch(abs);
@@ -2305,6 +2409,8 @@ class QewPlaygroundElement extends HTMLElement {
       this._baseUrl = this.getAttribute('base') ? new URL(this.getAttribute('base'), document.baseURI).href : abs.href;
       this._original = text; this._untrusted = false;
       this._setSource(text, { undoable: false }); this._clearExperimentState();
+      await this._compiling;
+      if (gen === this._loadGen) this._resolveReady(this);
     } catch (e) {
       if (gen !== this._loadGen) return;
       this._showMsg(e.message, true); this._diagnostics = [{ severity: 'error', line: null, column: null, message: e.message }]; this._status(); this._drawDiag();
@@ -2555,7 +2661,8 @@ class QewPlaygroundElement extends HTMLElement {
           this._setSource(shared, { undoable: false }); this._toast('Opened the composition from the link');
         } catch (e) { this._toast(`Could not open the shared link: ${e.message}`); }
       }
-      if (this._pendingCompile || !this._timeline) this._compileNow();
+      if (this._pendingCompile || !this._timeline) await this._compileNow();
+      await this._compiling;
       this._resolveReady(this);
     } catch { this._resolveReady(this); /* load() already reported the failure */ }
   }
@@ -2565,12 +2672,26 @@ class QewPlaygroundElement extends HTMLElement {
     const seq = ++this._seq, text = this._ta?.value ?? this._pendingSource ?? '';
     this._pendingCompile = false; this._dirty = false;
     let tl;
-    try { tl = compileTimeline(text, { seed: this.getAttribute('seed') ?? undefined }); }
-    catch (err) {
-      if (seq !== this._seq) return false;
-      this._diagnostics = [fromError(text, err)];
-      this._after(false); this._emit('compile', { ok: false, diagnostics: this.diagnostics }); return false;
+    try {
+      const doc = parse(text), opts = { seed: this.getAttribute('seed') ?? undefined };
+      if (doc.includes.length) {
+        const base = this.baseUrl;
+        this._compiling = compileProject({ name: new URL(base).pathname.split('/').pop() || 'main.qew', text }, { ...opts, read: fetchReader(base) })
+          .then(({ timeline }) => this._compiled(seq, timeline)).catch(err => this._compileFailed(seq, text, err));
+        return this._compiling;
+      }
+      tl = compileTimeline(doc, opts);
     }
+    catch (err) { return this._compileFailed(seq, text, err); }
+    this._compiling = null;
+    return this._compiled(seq, tl);
+  }
+  _compileFailed(seq, text, err) {
+    if (seq !== this._seq) return false;
+    this._diagnostics = [fromError(text, err)];
+    this._after(false); this._emit('compile', { ok: false, diagnostics: this.diagnostics }); return false;
+  }
+  _compiled(seq, tl) {
     if (seq !== this._seq) return false;
     this._diagnostics = tl.warnings.map(fromWarning);
     this._timeline = tl;

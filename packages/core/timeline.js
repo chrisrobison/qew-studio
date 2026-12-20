@@ -127,6 +127,7 @@ export function buildTimeline(events, source) {
     if (e.class) { clip.class = e.class; clip.set = Object.keys(DEFAULTS[type]).filter(k => e[k] !== undefined); } // `set`: the properties the script gave explicitly; the rest are left to the stylesheet
     if (e.bind) clip.bind = e.bind;
     if (e.file) clip.file = e.file;
+    if (e.components) clip.components = e.components;
     return clip;
   });
 
@@ -134,6 +135,9 @@ export function buildTimeline(events, source) {
     format: TIMELINE_FORMAT, version: TIMELINE_VERSION,
     composition: { title: doc.title, width: doc.width, height: doc.height, fps: doc.fps, duration: D, bpm: doc.bpm, key: doc.key, stopAt, ...(doc.css?.length ? { css: doc.css.map(({ path, line }) => ({ path, line })) } : {}) },
     variables: doc.variables ?? {}, tracks, clips, warnings,
+    ...(events.components?.length ? { components: events.components.filter(c => c.start < limit).map(c => ({ ...c,
+      end: Math.max(c.start, ...clips.filter(k => k.components?.includes(c.id)).map(k => k.end)),
+    })) } : {}),
   };
 }
 

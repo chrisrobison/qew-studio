@@ -2,7 +2,7 @@
 // Web Audio mixer toggle, and (when served by `qew studio`) thumbnails and offline video render.
 // All timeline logic comes from Qew Core and all playback from the shared runtime; this file is UI only.
 import { parseFragment, decodeSource, takeHandoff } from '../playground/share.js';
-import { parse, compileTimeline, evaluate } from '../core/index.js';
+import { parse, evaluate } from '../core/index.js';
 import '../runtime/qew-player.js';
 import { collectSources, assetPaths, rewriteSources, mimeOf } from '../export/assets.js';
 import { bundleRuntime } from '../export/bundle.js';
@@ -14,6 +14,7 @@ import { createEditor } from './editor.js';
 import { attachHighlight } from './highlight.js';
 import { createLibrary } from './library.js';
 import { kindOf } from './media-kinds.js';
+import { ProjectSources, componentView, sourceRelativePath } from './project.js';
 
 const $ = s => document.querySelector(s);
 const editor = $('#editor');
@@ -23,6 +24,7 @@ const fmt = n => `${Math.floor(n / 60)}:${(n % 60).toFixed(1).padStart(4, '0')}`
 const num = n => +n.toFixed(2);
 
 let timeline = null, baseUrl = new URL('../../examples/', import.meta.url).href, wantTime = 0;
+let project = new ProjectSources('', baseUrl), activeFile = '', activeComponent = null, compileGeneration = 0;
 const localMedia = new Map(); // file name -> File
 let blobUrls = {};
 const mediaErrors = new Set();
@@ -38,7 +40,7 @@ function problems(list) {
   box.replaceChildren(...list.map(p => {
     const d = document.createElement('div');
     d.className = p.kind; d.textContent = `${p.line ? `Line ${p.line}: ` : ''}${p.text}`;
-    if (p.line) d.onclick = () => gotoLine(p.line);
+    if (p.line) d.onclick = () => openSource(p.file, p.line);
     return d;
   }));
 }
@@ -54,13 +56,23 @@ function gotoLine(n) {
 // click on an already-compiled script still reads as "done" rather than as nothing happening.
 function flash(el) { el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash'); }
 function compile(explicit = false) {
+  const generation = ++compileGeneration;
+  project.set(activeFile, editor.value);
   mediaErrors.clear();
   try {
-    const doc = parse(editor.value);
-    timeline = compileTimeline(doc, { seed: doc.seed === 'daily' ? undefined : 'studio' });
+    const doc = parse(project.get());
+    timeline = project.compile({ seed: doc.seed === 'daily' ? undefined : 'studio' });
   } catch (e) {
+    if (e.code === 'UNLOADED') {
+      const loadingProject = project;
+      msg('Loading included files…');
+      return loadingProject.load().then(() => generation === compileGeneration && loadingProject === project ? compile(explicit) : false).catch(err => {
+        if (generation !== compileGeneration || loadingProject !== project) return false;
+        msg(err.message, true); problems([{ kind: 'err', file: err.file, line: err.line, text: err.message }]); return false;
+      });
+    }
     msg(e.message, true);
-    problems([{ kind: 'err', line: e.line, text: e.detail ?? e.message }]);
+    problems([{ kind: 'err', file: e.file, line: e.line, text: e.message }]);
     if (explicit === true) flash($('#message'));
     return false;
   }
@@ -72,8 +84,10 @@ function compile(explicit = false) {
   const at = explicit === true ? ` · ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}` : '';
   msg((timeline.warnings.length ? `Compiled with ${timeline.warnings.length} warning(s)` : 'Compiled ✓') + at);
   if (explicit === true) { flash($('#message')); flash($('#compile')); }
-  if (lastText != null && lastText !== editor.value && !internalEdit) { past.push(lastText); future.length = 0; } // a hand edit in the source is one undo step
-  lastText = editor.value;
+  const state = snapshot();
+  if (lastText != null && JSON.stringify(lastText.sources) !== JSON.stringify(state.sources) && !internalEdit) { past.push(lastText); future.length = 0; }
+  lastText = state;
+  refreshFiles();
   tle.render();
   refreshLibrary();
   return true;
@@ -111,7 +125,7 @@ function refresh() {
   $('#clock').textContent = `${fmt(t)} / ${fmt(timeline.composition.duration)}`;
   $('#play').textContent = player.paused ? '▶ Play' : '❚❚ Pause';
   $('#playstate').textContent = player.ended ? 'Ended' : player.paused ? 'Paused' : 'Playing';
-  for (const n of document.querySelectorAll('.playhead')) n.style.left = `${t / timeline.composition.duration * 100}%`;
+  tle.placePlayhead();
   const layers = evaluate(timeline, t).layers;
   $('#detail').replaceChildren(...(layers.length ? layers : [null]).map(l => {
     const d = document.createElement('div');
@@ -134,35 +148,76 @@ $('#seek').oninput = e => player.seek(+e.target.value);
 // in the source become one step each time they are compiled.
 let lastText = null, internalEdit = false;
 const past = [], future = [];
+const snapshot = () => ({ sources: project.snapshot(), file: activeFile, component: activeComponent });
+function restore(state) {
+  project.restore(state.sources); activeFile = state.file; activeComponent = state.component;
+  editor.value = project.get(activeFile) ?? ''; tle.selected = null;
+  internalEdit = true; try { compile(); } finally { internalEdit = false; }
+}
 const history = {
   canUndo: () => past.length > 0, canRedo: () => future.length > 0,
-  undo() { if (past.length) { future.push(editor.value); setInternal(past.pop()); } },
-  redo() { if (future.length) { past.push(editor.value); setInternal(future.pop()); } },
+  undo() { if (past.length) { project.set(activeFile, editor.value); future.push(snapshot()); restore(past.pop()); } },
+  redo() { if (future.length) { project.set(activeFile, editor.value); past.push(snapshot()); restore(future.pop()); } },
   reset() { past.length = 0; future.length = 0; lastText = null; },
 };
-function setInternal(text) { internalEdit = true; try { editor.value = text; compile(); } finally { internalEdit = false; } }
+function editingTimeline() {
+  if (!activeFile) return timeline;
+  if (activeComponent && timeline?.components?.some(c => c.id === activeComponent && c.file === activeFile)) return componentView(timeline, activeComponent);
+  return timeline && { ...timeline, clips: [], tracks: [], components: [] };
+}
+const localOrigin = () => timeline?.components?.find(c => c.id === activeComponent)?.start ?? 0;
 const tle = createEditor({
   timelineEl: $('#timeline'), inspectorEl: $('#inspector'), toolbarEl: $('#tltools'), history,
-  getTimeline: () => timeline, getText: () => editor.value, getTime: () => player.currentTime, seek: t => player.seek(t),
-  notify: (text, isError) => msg(text, isError), reveal: gotoLine, knownMedia: () => [...localMedia.keys()],
+  isComponent: () => !!activeFile, getTimeline: editingTimeline, getText: () => editor.value, getTime: () => Math.max(0, player.currentTime - localOrigin()), seek: t => player.seek(t + localOrigin()),
+  notify: (text, isError) => msg(text, isError), reveal: gotoLine, knownMedia: () => [...localMedia.keys()].map(path => sourceRelativePath(path, activeFile)), openSource,
+  assetForSource: a => a.source ? { ...a, source: sourceRelativePath(a.source, activeFile) } : a,
   getAsset: id => library.get(id), onFiles: async files => addLocalFiles(files),
   apply(text, { label }) {
-    past.push(editor.value); future.length = 0;
+    project.set(activeFile, editor.value);
+    const before = snapshot();
+    past.push(before); future.length = 0;
     internalEdit = true;
-    try { editor.value = text; if (!compile()) { editor.value = past.pop(); compile(); } else if (label) msg(`${label} ✓`); } finally { internalEdit = false; }
+    try {
+      editor.value = text;
+      const result = compile();
+      if (result === false) { const error = $('#message').textContent; past.pop(); restore(before); msg(error, true); }
+      else if (label) msg(`${label} ✓`);
+    } finally { internalEdit = false; }
   },
 });
+function refreshFiles() {
+  const selector = $('#source-file'); selector.replaceChildren();
+  for (const [file] of project.sources) selector.append(Object.assign(document.createElement('option'), { value: file, textContent: file || project.name }));
+  selector.value = activeFile;
+  $('#parent-source').hidden = !activeFile;
+  $('#source-note').textContent = activeFile ? 'Shared source · changes affect all instances' : '';
+}
+function openSource(file = '', line = 1, component = null) {
+  file ??= '';
+  if (project.get(file) == null) return;
+  project.set(activeFile, editor.value);
+  activeFile = file;
+  activeComponent = file ? (component ?? timeline?.components?.find(c => c.file === file)?.id ?? null) : null;
+  editor.value = project.get(file); tle.selected = null; refreshFiles(); tle.render(); gotoLine(line);
+  setTab('source');
+}
+$('#source-file').onchange = e => openSource(e.target.value);
+$('#parent-source').onclick = () => openSource();
+
 // Clicking or moving the caret in the source selects the clip on that line
 const selectFromCaret = () => {
   if (!timeline) return;
   const line = editor.value.slice(0, editor.selectionStart).split('\n').length;
-  if (line !== tle.selected && (timeline.clips.some(c => c.line === line) || timeline.clips.some(c => c.automation.some(a => a.line === line)))) tle.select(line);
+  if (line !== tle.selected && (editingTimeline().clips.some(c => !c.file && !c.components?.length && c.line === line) || editingTimeline().clips.some(c => !c.file && !c.components?.length && c.automation.some(a => a.line === line)))) tle.select(line);
 };
 editor.addEventListener('click', selectFromCaret);
 editor.addEventListener('keyup', e => { if (e.key.startsWith('Arrow') || e.key === 'Home' || e.key === 'End' || e.key.startsWith('Page')) selectFromCaret(); });
 
 // --- files ---------------------------------------------------------------------------------------------
-function setSource(text, base) { editor.value = text; baseUrl = base; history.reset(); tle.selected = null; folderMedia = []; compile(); loadFolderMedia(); }
+function setSource(text, base, name) {
+  editor.value = text; baseUrl = base; project = new ProjectSources(text, base, name); activeFile = ''; activeComponent = null;
+  history.reset(); tle.selected = null; folderMedia = []; const result = compile(); loadFolderMedia(); return result;
+}
 async function loadExample(name) {
   const entry = EXAMPLES.find(e => e.file === name);
   try {
@@ -171,7 +226,7 @@ async function loadExample(name) {
     if (!res.ok) throw new Error(`${res.status}`);
     player.toggleAttribute('loop', !!entry?.loop); // kiosk-style examples run unattended
     if (entry?.features?.includes('webaudio')) setMixer(true, { reload: false }); // `pan` is only audible through the mixer
-    setSource(await res.text(), new URL('./', url).href);
+    await setSource(await res.text(), url.href, name);
     $('#exdesc').hidden = !entry?.description; $('#exdesc').textContent = entry ? `${entry.description}${entry.loop ? ' (loops)' : ''}` : '';
   } catch (e) { msg(`Could not load example ${name}: ${e.message}${location.protocol === 'file:' ? ' (serve this folder over http, e.g. python3 -m http.server)' : ''}`, true); }
 }
@@ -191,11 +246,32 @@ async function loadExampleList() {
 $('#examples').onchange = e => loadExample(e.target.value);
 $('#compile').onclick = () => compile(true);
 editor.addEventListener('keydown', e => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); compile(true); } });
-$('#open').onchange = async e => {
-  const f = e.target.files[0]; if (!f) return;
-  baseUrl = location.href; setSource(await f.text(), location.href); $('#exdesc').hidden = true;
-  msg('Opened. Use “Add media” for local files the script references.');
-};
+async function openProjectFiles(files) {
+  const sources = files.filter(f => /\.(qew|txt)$/i.test(f.name));
+  if (!sources.length) return;
+  const path = f => f.webkitRelativePath ? f.webkitRelativePath.split('/').slice(1).join('/') : f.name;
+  const entry = sources.find(f => /^(main|index)\.qew$/i.test(path(f))) ?? sources[0];
+  const entryPath = path(entry), folder = entryPath.includes('/') ? entryPath.slice(0, entryPath.lastIndexOf('/') + 1) : '';
+  project = new ProjectSources(await entry.text(), new URL(entry.name, location.href).href, entry.name);
+  project.local = true;
+  activeFile = ''; activeComponent = null; baseUrl = project.base;
+  for (const f of sources) if (f !== entry) {
+    const relative = path(f).startsWith(folder) ? path(f).slice(folder.length) : '../'.repeat(folder.split('/').filter(Boolean).length) + path(f);
+    project.set(relative, await f.text());
+  }
+  localMedia.clear();
+  for (const url of Object.values(blobUrls)) URL.revokeObjectURL(url);
+  blobUrls = {};
+  for (const f of files) if (kindOf(f.name)) {
+    const relative = path(f).startsWith(folder) ? path(f).slice(folder.length) : '../'.repeat(folder.split('/').filter(Boolean).length) + path(f);
+    localMedia.set(relative, f); blobUrls[relative] = URL.createObjectURL(f);
+  }
+  $('#mediacount').textContent = `(${localMedia.size})`;
+  editor.value = project.get(); history.reset(); tle.selected = null; folderMedia = []; $('#exdesc').hidden = true;
+  await compile();
+}
+$('#open').onchange = async e => { await openProjectFiles([...e.target.files]); e.target.value = ''; };
+$('#open-project').onchange = async e => { await openProjectFiles([...e.target.files]); e.target.value = ''; };
 // Register local files (picked, or dropped on the Library or the timeline) and return them as library assets.
 function addLocalFiles(files) {
   const added = [];
@@ -218,7 +294,21 @@ function download(name, data, type) {
   const a = Object.assign(document.createElement('a'), { href: url, download: name });
   a.click(); setTimeout(() => URL.revokeObjectURL(url), 2000);
 }
-$('#save').onclick = () => download(`${slug()}.qew`, editor.value, 'text/plain');
+$('#save').onclick = () => download(activeFile?.split('/').pop() || project.name, editor.value, 'text/plain');
+$('#save-project').onclick = async () => {
+  if (!await compile()) return;
+  try {
+    const enc = new TextEncoder(), files = [], assets = collectSources(timeline).map(s => s.source);
+    // A common enclosing folder preserves ../ references without unsafe archive paths.
+    const paths = [...project.sources.keys(), ...assets];
+    const depth = Math.max(0, ...paths.map(p => p.split('/').filter((part, i, all) => part === '..' && all.slice(0, i).every(x => x === '..')).length));
+    const prefix = 'project/'.repeat(depth);
+    const archivePath = p => decodeURIComponent(new URL(p, `https://qew.invalid/${prefix}`).pathname.slice(1));
+    for (const [file, text] of project.sources) files.push({ name: archivePath(file || project.name), data: enc.encode(text) });
+    for (const source of assets) files.push({ name: archivePath(source), data: await fetchAsset(source) });
+    download(`${slug()}-project.zip`, zip(files), 'application/zip');
+  } catch (err) { msg(`Could not save project: ${err.message}`, true); }
+};
 const slug = () => (timeline?.composition.title || 'presentation').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'presentation';
 
 // --- library ---------------------------------------------------------------------------------------------
@@ -235,13 +325,14 @@ function refreshLibrary() {
   const by = new Map(), used = new Set();
   const put = (source, kind, extra = {}) => { if (kind && !by.has(source)) by.set(source, { id: `media:${source}`, source, name: source.split('/').pop(), kind, url: urlFor(source), ...extra }); };
   for (const c of timeline?.clips ?? []) if (c.source) { used.add(c.source); put(c.source, c.type === 'text' ? null : c.type, { origin: 'script' }); }
-  for (const f of localMedia.values()) put(f.name, kindOf(f.name) ?? f.type.split('/')[0], { origin: 'local', size: f.size });
+  for (const [path, f] of localMedia) put(path, kindOf(f.name) ?? f.type.split('/')[0], { origin: 'local', size: f.size });
   for (const f of folderMedia) put(f.path, f.kind, { origin: 'folder', size: f.size });
   library.setItems([...by.values()]);
   library.setUsed(used);
   $('#libcount').textContent = library.count ? `(${library.count})` : '';
 }
 async function loadFolderMedia() {
+  if (project.local) return;
   const base = baseUrl;
   let list = [];
   if (!caps?.library && base === location.href) return; // a file opened from disk has no folder to list
@@ -277,7 +368,7 @@ const toDataUrl = (bytes, mime) => new Promise((ok, no) => {
 });
 async function exportHtml(mode) {
   document.querySelector('.menu').open = false;
-  if (!compile()) return;
+  if (!await compile()) return;
   msg('Exporting…');
   try {
     const runtime = await bundleRuntime(p => fetch(new URL(`../${p}`, import.meta.url)).then(r => { if (!r.ok) throw new Error(`${p}: ${r.status}`); return r.text(); }));
@@ -318,7 +409,7 @@ else { let saved = null; try { saved = localStorage.getItem('qew-studio-mixer');
 // --- thumbnails and render (need the `qew studio` server) ---------------------------------------------------
 const api = path => new URL(path, location.href);
 const mediaBase = () => new URL(baseUrl, location.href).pathname.replace(/[^/]*$/, '');
-const request = extra => ({ source: editor.value, base: mediaBase(), seed: /^\s*seed\s+daily/m.test(editor.value) ? undefined : 'studio', ...extra });
+const request = extra => ({ source: project.get(), sources: Object.fromEntries([...project.sources].filter(([file]) => file)), base: mediaBase(), seed: /^\s*seed\s+daily/m.test(project.get()) ? undefined : 'studio', ...extra });
 let caps = null;
 async function detectServer() {
   // GitHub Pages has no server: skip the probe there rather than log a 404 on every visit
@@ -342,7 +433,7 @@ const fail = (box, text) => { const d = document.createElement('div'); d.classNa
 let thumbUrl = null;
 async function captureThumb() {
   const box = $('#thumb-result'), btn = $('#thumb-go');
-  if (!compile()) { fail(box, 'Fix the script errors first.'); return; }
+  if (!await compile()) { fail(box, 'Fix the script errors first.'); return; }
   btn.disabled = true; box.replaceChildren(Object.assign(document.createElement('span'), { className: 'hint', textContent: 'Rendering…' }));
   try {
     const format = $('#thumb-format').value, at = Math.min(+$('#thumb-at').value || 0, timeline.composition.duration - 0.001);
@@ -401,7 +492,7 @@ async function detectRender() {
   refreshRenderOptions();
 }
 $('#render').onclick = async () => {
-  if (!compile()) return;
+  if (!await compile()) return;
   await detectRender();
   $('#render-fps').value = timeline.composition.fps; renderEstimate();
   $('#render-result').replaceChildren(); $('#render-save').hidden = true; $('#render-bar').hidden = true;
@@ -477,7 +568,7 @@ $('#render-go').onclick = async () => {
 };
 
 // Test hook: lets browser tests drive Studio without synthesizing clicks.
-window.qewStudio = { editor: tle, history, player, compile, library, addLocalFiles, get timeline() { return timeline; } };
+window.qewStudio = { editor: tle, history, player, compile, library, addLocalFiles, get timeline() { return timeline; }, setSource, openSource, openProjectFiles, get project() { return project; }, get activeFile() { return activeFile; } };
 window.qewStudio.setMixer = setMixer; Object.defineProperty(window.qewStudio, 'server', { get: () => caps });
 await loadExampleList();
 const wanted = new URLSearchParams(location.search).get('example'); // deep link from the examples gallery

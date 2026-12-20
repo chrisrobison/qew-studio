@@ -49,11 +49,12 @@ export function outline(text) {
     else if (BLOCKS.has(op)) kind = 'block';
     else if (op === 'fade') kind = 'fade';
     else if (op === 'stop') kind = 'stop';
+    else if (op === 'display') kind = 'display';
     else if (CLIPS.has(op)) kind = 'clip';
     const node = { kind, line: i + 1, indent, toks, op, parent, children: [], first: i, last: i };
     parent.children.push(node); nodes.push(node); byLine.set(i + 1, node);
     for (let p = parent; p; p = p.parent) p.last = i;
-    if (kind === 'pool' || kind === 'block' || kind === 'clip') stack.push(node);
+    if (kind === 'pool' || kind === 'block' || kind === 'clip' || kind === 'display') stack.push(node);
   });
   return { raw, eol, root, nodes, at: line => byLine.get(line) ?? null };
 }
@@ -76,7 +77,7 @@ const finish = (before, o, raw, extra = {}) => {
   if (ok) { try { compileTimeline(text); } catch (e) { bad(e.message); } } // never turn a valid script into a broken one
   return { text, ...extra };
 };
-const clipNode = (o, line) => { const n = o.at(line); if (!n || (n.kind !== 'clip' && n.kind !== 'fade')) bad(`line ${line} is not a clip`); return n; };
+const clipNode = (o, line) => { const n = o.at(line); if (!n || (n.kind !== 'clip' && n.kind !== 'fade' && n.kind !== 'display')) bad(`line ${line} is not a clip`); return n; };
 const lineSlice = (raw, a, b) => raw.slice(a, b + 1);
 const reindent = (lines, d) => lines.map(l => l.trim() ? (d >= 0 ? ' '.repeat(d) + l : l.slice(Math.min(-d, l.match(/^ */)[0].length))) : l);
 const unitOf = tok => /bars?$/.test(tok ?? '') ? 'bars' : 's';
@@ -440,3 +441,15 @@ export function explicitOptions(text, line) {
   return out;
 }
 export { isTime, parse };
+
+/** Set one display-instance parameter without changing its included source file. */
+export function setDisplayParam(text, line, name, value) {
+  const o = outline(text), node = o.at(line), raw = [...o.raw];
+  if (node?.kind !== 'display') bad(`line ${line} is not a component instance`);
+  const param = node.children.find(n => n.toks[0]?.text === 'param' && n.toks[1]?.text === name);
+  if (param) {
+    if (value == null) raw.splice(param.first, 1);
+    else raw[param.first] = raw[param.first].slice(0, param.toks[2].start) + value + raw[param.first].slice(param.toks[2].end);
+  } else if (value != null) raw.splice(node.last + 1, 0, ' '.repeat(node.indent + 2) + `param ${name} ${value}`);
+  return finish(text, o, raw, { line });
+}

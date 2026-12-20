@@ -5,7 +5,7 @@ import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { gzipSync } from 'node:zlib';
 
 const root = new URL('../', import.meta.url);
-const MODULES = ['core/time.js', 'core/parser.js', 'core/evaluator.js', 'core/link.js', 'core/compiler.js', 'core/timeline.js', 'runtime/mixer.js', 'runtime/layout.js', 'runtime/player.js',
+const MODULES = ['core/time.js', 'core/parser.js', 'core/evaluator.js', 'core/link.js', 'core/compiler.js', 'core/timeline.js', 'loader/loader.js', 'runtime/mixer.js', 'runtime/layout.js', 'runtime/player.js',
   'studio/highlight.js', 'playground/share.js', 'playground/experiments.js', 'playground/diagnostics.js', 'playground/timeline-view.js', 'playground/qew-playground.js'];
 const STUDIO = 'https://chrisrobison.github.io/qew-studio/packages/studio/index.html';
 

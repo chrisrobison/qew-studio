@@ -39,6 +39,7 @@ const MEDIA_RE = { video: /\.(mp4|webm|mov|m4v)$/i, audio: /\.(mp3|wav|ogg|m4a|a
  */
 export function createEditor(o) {
   const { timelineEl, inspectorEl, toolbarEl } = o;
+  const expanded = new Set();
   let selected = null, zoom = 1, snapOn = true, drag = null;
   const bpm = () => o.getTimeline()?.composition.bpm ?? 85;
   const D = () => o.getTimeline().composition.duration;
@@ -54,10 +55,10 @@ export function createEditor(o) {
       return true;
     } catch (e) { if (e instanceof E.EditError || e.line) { o.notify(e.message, true); render(); return false; } throw e; }
   }
-  const clipByLine = line => tl().clips.find(c => c.line === line);
+  const clipByLine = line => tl().clips.find(c => c.line === line && !c.file && !c.components?.length);
   const fadeEvents = () => {
     const seen = new Map();
-    for (const c of tl().clips) for (const a of c.automation) if (!seen.has(a.line)) seen.set(a.line, { ...a, track: c.track });
+    for (const c of tl().clips.filter(c => !c.file && !c.components?.length)) for (const a of c.automation) if (!seen.has(a.line)) seen.set(a.line, { ...a, track: c.track });
     return [...seen.values()];
   };
   const kindOfSelection = () => selected == null ? null : (E.outline(o.getText()).at(selected)?.kind ?? null);
@@ -88,8 +89,9 @@ export function createEditor(o) {
     const rel = selected != null ? relations(selected) : { dependsOn: [], usedBy: [] };
     const events = fadeEvents();
     const tracks = [...tl().tracks].reverse();
-    tracks.forEach((track, ti) => {
-      const clips = tl().clips.filter(c => c.track === track.id), lanes = [], lane = new Map();
+    const ownTracks = tracks.filter(t => tl().clips.some(c => c.track === t.id && !c.components?.length));
+    const drawTrack = (track, ti, owner = null, depth = 0) => {
+      const clips = tl().clips.filter(c => c.track === track.id && (c.components?.at(-1) ?? null) === owner), lanes = [], lane = new Map();
       for (const c of clips) {
         let i = lanes.findIndex(end => end <= c.start + 1e-9);
         if (i < 0) { i = lanes.length; lanes.push(0); }
@@ -107,10 +109,33 @@ export function createEditor(o) {
       for (const a of evs) bar.append(fadeEl(a, Math.max(1, lanes.length) * laneH + 2, pct));
       bar.append(h('div', { class: 'playhead' }));
       const up = h('button', { class: 'mini', title: 'Move track up (draws above)', disabled: ti === 0, onclick: () => moveTrack(track.id, +1) }, '▲');
-      const down = h('button', { class: 'mini', title: 'Move track down', disabled: ti === tracks.length - 1, onclick: () => moveTrack(track.id, -1) }, '▼');
+      const down = h('button', { class: 'mini', title: 'Move track down', disabled: ti === ownTracks.length - 1, onclick: () => moveTrack(track.id, -1) }, '▼');
       const name = h('span', { class: 'tname', title: 'Double-click to rename', ondblclick: () => renameTrack(track.id) }, track.id, h('small', {}, `${track.kind} · layer ${track.layer}`));
-      inner.append(h('div', { class: 'trow' }, h('div', { class: 'tlabel' }, name, h('span', { class: 'tbtns' }, up, down)), bar));
-    });
+      const external = owner || clips.every(c => c.file);
+      if (external) bar.dataset.external = 'true';
+      inner.append(h('div', { class: `trow${owner ? ' component-child' : ''}` }, h('div', { class: 'tlabel', style: `padding-left:${8 + depth * 14}px` }, name, !external && h('span', { class: 'tbtns' }, up, down)), bar));
+      if (external) name.ondblclick = null;
+    };
+    ownTracks.forEach((t, i) => drawTrack(t, i));
+    const drawComponents = (parent = null, depth = 0) => {
+      for (const c of tl().components ?? []) {
+        if (c.parent !== parent) continue;
+        const toggle = () => { expanded.has(c.id) ? expanded.delete(c.id) : expanded.add(c.id); selected = c.ownerFile ? null : c.line; render(); };
+        const disclosure = h('button', { class: 'component-toggle', 'aria-expanded': String(expanded.has(c.id)), 'aria-label': `Expand ${c.name}`, onclick: toggle }, `${expanded.has(c.id) ? '▾' : '▸'} ${c.name}`);
+        const bar = h('div', { class: 'bar component-bar', 'data-external': 'true', style: 'height:30px' });
+        const clip = h('div', { class: 'component-clip', 'data-component': c.id, style: `left:${pct(c.start)};width:${pct(Math.max(.1, c.end - c.start))}`, title: `${c.file} · ${r2(c.start)}s → ${r2(c.end)}s · double-click to edit the source` }, c.file);
+        clip.onclick = toggle;
+        clip.ondblclick = () => o.openSource?.(c.file, 1, c.id);
+        if (!c.ownerFile) clip.onpointerdown = e => beginDrag(e, clip, { ...c, component: true, fade: true }, 'move');
+        bar.append(clip, h('div', { class: 'playhead' }));
+        inner.append(h('div', { class: 'trow component-row', 'data-component-row': c.id }, h('div', { class: 'tlabel', style: `padding-left:${8 + depth * 14}px` }, disclosure), bar));
+        if (expanded.has(c.id)) {
+          tracks.filter(t => tl().clips.some(k => k.track === t.id && k.components?.at(-1) === c.id)).forEach((t, i) => drawTrack(t, i, c.id, depth + 1));
+          drawComponents(c.id, depth + 1);
+        }
+      }
+    };
+    drawComponents();
     if (!tracks.length) inner.append(h('div', { class: 'tlempty' }, 'No clips yet. Use + Text / + Image / + Video / + Audio above, or type in the source.'));
     inner.append(h('div', { class: 'snapline', hidden: true }));
     root.append(inner);
@@ -123,7 +148,7 @@ export function createEditor(o) {
 
   function clipEl(c, top, pct, rel) {
     const len = c.end - c.start, what = c.type === 'text' ? c.text : c.source?.split('/').pop();
-    const el = h('div', { class: `clip ${c.type}${c.line === selected ? ' sel' : ''}${rel.dependsOn.includes(c.line) ? ' dep' : ''}${rel.usedBy.includes(c.line) ? ' used' : ''}`, 'data-line': c.line,
+    const el = h('div', { class: `clip ${c.type}${!c.file && !c.components?.length && c.line === selected ? ' sel' : ''}${rel.dependsOn.includes(c.line) ? ' dep' : ''}${rel.usedBy.includes(c.line) ? ' used' : ''}`, 'data-line': c.line,
       style: `left:${pct(c.start)};width:${pct(len)};top:${top}px`,
       title: [`line ${c.line}`, `${c.type} ${what}`, `${r2(c.start)}s → ${r2(c.end)}s (${r2(len)}s)`,
         c.transitions.in && `in: ${c.transitions.in.type} ${r2(c.transitions.in.duration)}s`, c.transitions.out && `out: ${c.transitions.out.type} ${r2(c.transitions.out.duration)}s`,
@@ -136,8 +161,15 @@ export function createEditor(o) {
     el.append(h('span', { class: 'lbl' }, `${what} · ${r2(len)}s`));
     el.append(h('i', { class: 'h left', 'data-h': 'left' }), h('i', { class: 'h right', 'data-h': 'right' }),
       h('b', { class: 'fh in', 'data-h': 'fadein', title: 'Drag to set the fade-in' }), h('b', { class: 'fh out', 'data-h': 'fadeout', title: 'Drag to set the fade (or crossfade) out' }));
-    el.onpointerdown = e => beginDrag(e, el, c, e.target.dataset?.h ?? 'move');
-    el.ondblclick = () => o.reveal?.(c.line);
+    if (c.file || c.components?.length) {
+      el.classList.add('external-clip');
+      el.setAttribute('data-file', c.file ?? '');
+      el.onpointerdown = e => { e.preventDefault(); e.stopPropagation(); o.openSource?.(c.file, c.line, c.components?.at(-1)); };
+      el.querySelectorAll('.h,.fh').forEach(n => n.remove());
+    } else {
+      el.onpointerdown = e => beginDrag(e, el, c, e.target.dataset?.h ?? 'move');
+      el.ondblclick = () => o.reveal?.(c.line);
+    }
     return el;
   }
   function fadeEl(a, top, pct) {
@@ -216,7 +248,7 @@ export function createEditor(o) {
     const g = drag; drag = null; showSnap(null);
     for (const b of timelineEl.querySelectorAll('.bar.target')) b.classList.remove('target');
     if (!g) return;
-    if (!g.moved) { select(g.c.line); return; }
+    if (!g.moved) { if (!g.c.component) select(g.c.line); return; }
     const { c, mode } = g, text = o.getText(), b = bpm(), tiny = v => Math.abs(v) < 0.0005;
     if (mode === 'move') {
       const trackChanged = !c.fade && g.track !== c.track;
@@ -240,10 +272,11 @@ export function createEditor(o) {
   // --- actions ---------------------------------------------------------------------------------------------------------
   function select(line) { selected = line; render(); }
   function moveTrack(id, dir) { // dir +1 = up. Renumber layers so the new order is explicit.
-    const order = [...tl().tracks].sort((a, b) => a.layer - b.layer || a.order - b.order).map(t => t.id);
+    const editable = [...tl().tracks].filter(t => tl().clips.some(c => c.track === t.id && !c.file && !c.components?.length)).sort((a, b) => a.layer - b.layer);
+    const order = editable.map(t => t.id);
     const i = order.indexOf(id), j = i + dir; if (j < 0 || j >= order.length) return;
     [order[i], order[j]] = [order[j], order[i]];
-    edit(() => { let t = o.getText(); order.forEach((name, layer) => { if (tl().tracks.find(x => x.id === name).layer !== layer) t = E.setTrackLayer(t, name, layer).text; }); return { text: t }; }, 'Reorder tracks');
+    edit(() => { let t = o.getText(); order.forEach((name, index) => { const layer = tl().components?.length ? editable[index].layer : index; if (tl().tracks.find(x => x.id === name).layer !== layer) t = E.setTrackLayer(t, name, layer).text; }); return { text: t }; }, 'Reorder tracks');
   }
   function renameTrack(id) {
     const cell = [...timelineEl.querySelectorAll('.tname')].find(n => n.firstChild.textContent === id); if (!cell) return;
@@ -276,6 +309,7 @@ export function createEditor(o) {
    * at.start defaults to the playhead; at.track is honoured only when its kind fits the asset (audio on audio tracks, the rest on visual ones).
    */
   function addAsset(a, at = {}) {
+    a = o.assetForSource?.(a) ?? a;
     const type = a?.kind;
     if (!['image', 'video', 'audio', 'text'].includes(type)) return false;
     const kind = type === 'audio' ? 'audio' : 'visual';
@@ -297,6 +331,7 @@ export function createEditor(o) {
   }
   timelineEl.addEventListener('dragover', e => {
     if (!tl() || !droppable(e)) return;
+    if (e.target?.closest?.('.bar')?.dataset.external) { e.dataTransfer.dropEffect = 'none'; return; }
     e.preventDefault(); e.dataTransfer.dropEffect = 'copy';
     const bar = e.target?.closest?.('.bar');
     for (const b of timelineEl.querySelectorAll('.bar.target')) if (b !== bar) b.classList.remove('target');
@@ -308,6 +343,7 @@ export function createEditor(o) {
   timelineEl.addEventListener('drop', async e => {
     if (!tl() || !droppable(e)) return;
     e.preventDefault();
+    if (e.target?.closest?.('.bar')?.dataset.external) { endDrop(); return o.notify('Open the component source to add media to its tracks.'); }
     const at = dropPoint(e); endDrop();
     let list = [];
     const id = e.dataTransfer.getData(ASSET_MIME);
@@ -362,6 +398,8 @@ export function createEditor(o) {
     inspectorEl.replaceChildren();
     if (!tl()) return;
     const kind = kindOfSelection(), clip = selected != null && kind === 'clip' ? clipByLine(selected) : null;
+    const component = selected != null && kind === 'display' ? tl().components?.find(c => c.line === selected && !c.ownerFile) : null;
+    if (component) return componentInspector(component);
     if (clip) return clipInspector(clip);
     if (kind === 'fade') return fadeInspector();
     return showInspector();
@@ -371,6 +409,22 @@ export function createEditor(o) {
   const textInput = (value, fn, ph = '', list) => commitInput(h('input', { type: 'text', value: value ?? '', placeholder: ph, list }), fn);
   const selectInput = (value, options, fn) => { const s = h('select', {}, options.map(([v, t]) => h('option', { value: v }, t ?? v))); s.value = value; s.onchange = () => fn(s.value); return s; };
   const relList = (title, lines, name) => lines.length ? h('div', { class: 'rels' }, h('small', {}, title + ':'), ...lines.map(ln => h('a', { href: '#', onclick: e => { e.preventDefault(); select(ln); } }, name(ln)))) : null;
+
+  function componentInspector(c) {
+    const node = E.outline(o.getText()).at(c.line), block = E.timingPath(o.getText(), c.line).at(-1);
+    inspectorEl.append(h('div', { class: 'ihead' }, h('b', {}, `Component ${c.name}`), h('small', {}, c.file)),
+      h('div', { class: 'hint' }, 'Instance timing and parameters belong to this file. Editing the shared source updates every instance.'),
+      h('button', { onclick: () => o.openSource?.(c.file, 1, c.id) }, 'Open source'),
+      block && timingEditor(block, node.parent));
+    const params = node.children.filter(n => n.toks[0]?.text === 'param');
+    for (const p of params) inspectorEl.append(row(p.toks[1].text, textInput(p.toks[2].text,
+      value => edit(() => E.setDisplayParam(o.getText(), c.line, p.toks[1].text, value || null), 'Set parameter')), 'Qew value; quote text. Empty uses the default.'));
+    const name = h('input', { placeholder: 'Parameter name', 'aria-label': 'Parameter name' });
+    const value = h('input', { placeholder: '"Value"', 'aria-label': 'Parameter value' });
+    inspectorEl.append(h('div', { class: 'component-params' }, name, value, h('button', { onclick: () => {
+      if (name.value.trim() && value.value.trim()) edit(() => E.setDisplayParam(o.getText(), c.line, name.value.trim(), value.value.trim()), 'Set parameter');
+    } }, 'Set parameter')));
+  }
 
   function clipInspector(c) {
     const text = o.getText(), ex = E.explicitOptions(text, c.line), node = E.outline(text).at(c.line);
@@ -491,7 +545,7 @@ export function createEditor(o) {
     });
     inspectorEl.append(
       h('div', { class: 'ihead' }, h('b', {}, 'Show'), h('small', {}, 'Select a clip to edit it')),
-      h('details', { open: true }, h('summary', {}, 'Composition'),
+      !o.isComponent?.() && h('details', { open: true }, h('summary', {}, 'Composition'),
         row('Title', textInput(c.title, v => setting('show', v))), row('Size', textInput(`${c.width}x${c.height}`, v => setting('size', v)), 'e.g. 1920x1080, 1080x1920'),
         row('Frame rate', textInput(String(c.fps), v => setting('fps', v))), row('Duration', textInput(`${r2(c.duration)}s`, v => setting('duration', timeIn(v)))),
         row('Tempo (bpm)', textInput(String(c.bpm), v => setting('bpm', v)), 'used by “bars” times')),

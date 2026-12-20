@@ -12,9 +12,11 @@
   <div class="brand"><span>◉</span> Qew Studio <small>MULTIMEDIA TIMELINE DSL · v0.5</small></div>
   <div class="actions">
     <select id="examples" aria-label="Load example"></select>
-    <label class="file" for="open">Open .qew</label><input id="open" type="file" accept=".qew,.txt">
+    <label class="file" for="open">Open .qew</label><input id="open" type="file" accept=".qew,.txt" multiple>
     <label class="file" for="media" title="Local files referenced by the script, matched by file name">Add media <span id="mediacount"></span></label><input id="media" type="file" multiple accept="video/*,audio/*,image/*">
     <button id="save">Save .qew</button>
+    <label class="file" for="open-project">Open project</label><input id="open-project" type="file" webkitdirectory multiple>
+    <button id="save-project">Save project</button>
     <label class="toggle" id="mixerlabel" title="Play audio clips through the Web Audio mixer: sample-accurate loops and in-points, and stereo pan"><input type="checkbox" id="mixer"> Mixer</label>
     <button id="thumb" title="Save the frame at the playhead as an image">Thumbnail</button>
     <button id="render" title="Render the whole show to a video file" disabled>Render…</button>
@@ -31,6 +33,7 @@
       </div>
       <span id="message">Ready</span>
     </div>
+    <div class="project-files"><select id="source-file" aria-label="Source file"></select><button id="parent-source" hidden>Parent timeline</button><span id="source-note"></span></div>
     <textarea id="editor" spellcheck="false" aria-label="Qew source"></textarea>
     <div id="library" role="tabpanel" aria-labelledby="tab-library" hidden></div>
     <div id="problems" class="problems" hidden></div>

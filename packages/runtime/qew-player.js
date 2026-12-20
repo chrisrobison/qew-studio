@@ -12,9 +12,9 @@ import { QewPlayer } from './player.js';
 /*@source-start*/
 // Compiling Qew source needs the parser. Exported presentations omit this block (they ship compiled
 // timelines only), so the parser is imported lazily and never loaded when a timeline is supplied.
-async function compileSource(text) {
-  const { compileTimeline } = await import('../core/timeline.js');
-  return compileTimeline(text);
+async function compileSource(text, base) {
+  const { compileProject, fetchReader } = await import('../loader/loader.js');
+  return (await compileProject({ name: new URL(base).pathname.split('/').pop() || 'main.qew', text }, { read: fetchReader(base) })).timeline;
 }
 /*@source-end*/
 
@@ -136,9 +136,9 @@ export class QewPlayerElement extends HTMLElement {
         if (!res.ok) throw Object.assign(new Error(`Could not load ${url.href} (${res.status})`), { fatal: true });
         const text = await res.text();
         if (gen !== this._gen) return;
-        timeline = await compileSource(text); base = url.href;
+        base = res.url || url.href; timeline = await compileSource(text, base);
       } else if (input && typeof input.source === 'string') {
-        timeline = await compileSource(input.source);
+        timeline = await compileSource(input.source, base);
       } else timeline = input;
       if (gen !== this._gen) return;
       if (timeline?.format !== 'qew-timeline' && timeline?.format !== 'cue-timeline') throw new Error('Not a Qew timeline (expected format "qew-timeline")'); // "cue-timeline" is what versions up to 0.4 wrote, before the rename
@@ -204,7 +204,7 @@ export class QewPlayerElement extends HTMLElement {
   }
   _fail(err) {
     this._showMessage(err.message, true);
-    this.dispatchEvent(new CustomEvent('error', { detail: { message: err.message, line: err.line ?? null, fatal: true } }));
+    this.dispatchEvent(new CustomEvent('error', { detail: { message: err.message, line: err.line ?? null, file: err.file ?? null, fatal: true } }));
   }
   _showMessage(text, isError) {
     this._overlay.className = isError ? 'overlay error' : 'overlay'; this._overlay.hidden = false;

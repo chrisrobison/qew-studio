@@ -7,6 +7,8 @@
 // It reuses the real compiler (core/timeline.js) and the real renderer (runtime/player.js); there is no second engine.
 // See README.md in this folder for the full attribute, property, method and event reference.
 import { compileTimeline } from '../core/timeline.js';
+import { parse } from '../core/parser.js';
+import { compileProject, fetchReader } from '../loader/loader.js';
 import { QewPlayer } from '../runtime/player.js';
 import { tokenizeLine } from '../studio/highlight.js';
 import { createTimelineView, TL_CSS } from './timeline-view.js';
@@ -217,6 +219,8 @@ export class QewPlaygroundElement extends HTMLElement {
   /** Load a `.qew` file by URL, replacing the source; it becomes the new "original" for Reset. */
   async load(url) {
     const gen = ++this._loadGen;
+    if (!this._built) this._build();
+    this._booted = true;
     this._showMsg('Loading…');
     try {
       const abs = new URL(url, document.baseURI), res = await fetch(abs);
@@ -226,6 +230,8 @@ export class QewPlaygroundElement extends HTMLElement {
       this._baseUrl = this.getAttribute('base') ? new URL(this.getAttribute('base'), document.baseURI).href : abs.href;
       this._original = text; this._untrusted = false;
       this._setSource(text, { undoable: false }); this._clearExperimentState();
+      await this._compiling;
+      if (gen === this._loadGen) this._resolveReady(this);
     } catch (e) {
       if (gen !== this._loadGen) return;
       this._showMsg(e.message, true); this._diagnostics = [{ severity: 'error', line: null, column: null, message: e.message }]; this._status(); this._drawDiag();
@@ -476,7 +482,8 @@ export class QewPlaygroundElement extends HTMLElement {
           this._setSource(shared, { undoable: false }); this._toast('Opened the composition from the link');
         } catch (e) { this._toast(`Could not open the shared link: ${e.message}`); }
       }
-      if (this._pendingCompile || !this._timeline) this._compileNow();
+      if (this._pendingCompile || !this._timeline) await this._compileNow();
+      await this._compiling;
       this._resolveReady(this);
     } catch { this._resolveReady(this); /* load() already reported the failure */ }
   }
@@ -486,12 +493,26 @@ export class QewPlaygroundElement extends HTMLElement {
     const seq = ++this._seq, text = this._ta?.value ?? this._pendingSource ?? '';
     this._pendingCompile = false; this._dirty = false;
     let tl;
-    try { tl = compileTimeline(text, { seed: this.getAttribute('seed') ?? undefined }); }
-    catch (err) {
-      if (seq !== this._seq) return false;
-      this._diagnostics = [fromError(text, err)];
-      this._after(false); this._emit('compile', { ok: false, diagnostics: this.diagnostics }); return false;
+    try {
+      const doc = parse(text), opts = { seed: this.getAttribute('seed') ?? undefined };
+      if (doc.includes.length) {
+        const base = this.baseUrl;
+        this._compiling = compileProject({ name: new URL(base).pathname.split('/').pop() || 'main.qew', text }, { ...opts, read: fetchReader(base) })
+          .then(({ timeline }) => this._compiled(seq, timeline)).catch(err => this._compileFailed(seq, text, err));
+        return this._compiling;
+      }
+      tl = compileTimeline(doc, opts);
     }
+    catch (err) { return this._compileFailed(seq, text, err); }
+    this._compiling = null;
+    return this._compiled(seq, tl);
+  }
+  _compileFailed(seq, text, err) {
+    if (seq !== this._seq) return false;
+    this._diagnostics = [fromError(text, err)];
+    this._after(false); this._emit('compile', { ok: false, diagnostics: this.diagnostics }); return false;
+  }
+  _compiled(seq, tl) {
     if (seq !== this._seq) return false;
     this._diagnostics = tl.warnings.map(fromWarning);
     this._timeline = tl;

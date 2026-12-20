@@ -1,0 +1,6 @@
+param label "Guest"
+include "badge.qew" as badge
+at 1s
+  text $label on track title duration 4s
+at 2s
+  display badge as bug

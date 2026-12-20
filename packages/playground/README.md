@@ -65,7 +65,7 @@ pg.timeline;                    // last good timeline (SPEC.md §5), kept while 
 pg.play(); pg.pause(); pg.toggle(); pg.seek(3.5); pg.restart();
 pg.currentTime; pg.duration; pg.paused; pg.loop = true; pg.muted = true;
 pg.reset();                     // back to the original source (undoable with Ctrl/⌘+Z)
-pg.compile();                   // compile now; returns true on success
+await pg.compile();             // true on success; async when includes need loading
 pg.load('other.qew');           // replace the source from a URL
 pg.copy(); pg.download(); await pg.share(); await pg.openInStudio();
 pg.experiments = [{ label: 'Longer title', hint: '…', seek: 2, edits: [{ find: 'duration 4s', replace: 'duration 8s', all: false }] }];
@@ -87,5 +87,7 @@ Parts for styling: `root toolbar source editor diagnostics view screen controls 
 * **Performance.** Nothing is compiled or loaded until the element is near the viewport; it pauses when scrolled away. Removing the element destroys the player, media elements, audio context, observers and timers.
 
 ## Limits
+
+Nested includes load relative to each declaring file and must use HTTP(S) on the entry file’s origin. `load()` and `ready` wait for include compilation; the last good preview survives errors. Editing included source files is available in Studio’s source-file selector and component groups.
 
 Changing `bpm` re-times everything written in bars, but a prerecorded soundtrack is a fixed recording: Qew does not time-stretch it. Give the audio clip a `rate` if you want it to follow.

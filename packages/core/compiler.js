@@ -17,6 +17,7 @@ export function compile(source, { seed = 'demo', horizon = source.duration, para
   const doc = source.linked ? source : link(source, { params });
   const sec = t => seconds(t, doc.bpm), result = [];
   let order = 0;
+  const components = [];
 
   // 1. Static index: parent links, enclosing repeats, named events. Then validate.
   const info = new Map(), named = new Map();
@@ -77,19 +78,27 @@ export function compile(source, { seed = 'demo', horizon = source.duration, para
   }
 
   // 3. Expand repeats and emit events.
-  function visit(nodes, path, iters) {
+  function visit(nodes, path, iters, ancestry = []) {
     for (const [j, n] of nodes.entries()) {
       const id = `${path}/${j}`;
-      if (n.type === 'at') { visit(n.children, id, iters); continue; }
+      if (n.type === 'at') {
+        let parents = ancestry;
+        if (n.component) {
+          components.push({ ...n.component, id, parent: ancestry.at(-1) ?? null, start: start(n, iters) });
+          parents = [...ancestry, id];
+        }
+        visit(n.children, id, iters, parents); continue;
+      }
       if (n.type === 'every') {
         const period = sec(n.time);
         if (period <= 0) fail(n.line, 'repeat period must be positive', n.file);
         const t0 = start(n, iters);
-        for (let k = 0; t0 + k * period < horizon && k < 10000; k++) visit(n.children, `${id}:${k}`, new Map(iters).set(n, k));
+        for (let k = 0; t0 + k * period < horizon && k < 10000; k++) visit(n.children, `${id}:${k}`, new Map(iters).set(n, k), ancestry);
         continue;
       }
       const t = start(n, iters);
       const item = { ...n, start: t, order: order++, id };
+      if (ancestry.length) item.components = ancestry;
       if (n.op === 'fade') item.duration = sec(n.duration);
       else {
         if (n.choose) item.source = pick(doc.pools[n.source], seed, id);
@@ -102,6 +111,7 @@ export function compile(source, { seed = 'demo', horizon = source.duration, para
     }
   }
   visit(doc.nodes, 'root', new Map());
+  Object.defineProperty(result, 'components', { value: components });
   Object.defineProperty(result, 'doc', { value: doc }); // lets the v0.1 stateAt(events, t) adapter find the duration
   return result.sort((a, b) => a.start - b.start || a.order - b.order);
 }

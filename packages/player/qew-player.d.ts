@@ -1,6 +1,6 @@
 /** Types for the `<qew-player>` custom element (package `qew-player`). */
 export interface QewTimeline { format: 'qew-timeline'; version: string; composition: { title: string; width: number; height: number; fps: number; duration: number; bpm: number }; tracks: unknown[]; clips: unknown[]; warnings: { line: number; message: string }[] }
-export interface QewErrorDetail { message: string; line: number | null; fatal: boolean }
+export interface QewErrorDetail { message: string; line: number | null; fatal: boolean; file?: string | null }
 
 export class QewPlayerElement extends HTMLElement {
   /** URL of a `.qew` script (or leave empty and use an inline `<script type="text/qew">`). */

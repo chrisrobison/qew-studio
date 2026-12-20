@@ -167,3 +167,10 @@ aside.show-library .edwrap,aside.show-library #problems,aside.show-library foote
   .actions button,.actions .file,.actions select,.actions summary{padding:7px 10px;font-size:13px}
   .actions select{max-width:170px}
 }
+
+.project-files{display:flex;align-items:center;gap:8px;padding:6px 12px;border-bottom:1px solid var(--edge);font-size:12px}
+.project-files select{min-width:0;max-width:55%}.project-files span{color:var(--muted)}
+aside.show-library .project-files{display:none}
+.component-row{background:#222838}.component-toggle{border:0;background:none;color:var(--fg);text-align:left;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.component-clip{position:absolute;top:3px;height:24px;border:1px solid #a58bd1;background:#493763;border-radius:4px;padding:3px 6px;font-size:11px;overflow:hidden;white-space:nowrap;cursor:grab;box-sizing:border-box}
+.component-child .tlabel{background:#191e2b}.external-clip{cursor:pointer;border-style:dashed}.component-params{display:grid;gap:6px;padding:10px 0}

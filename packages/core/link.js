@@ -29,12 +29,13 @@ const compatible = (want, got) => want === got || (TEXTY.has(want) && TEXTY.has(
 // Join a path relative to the file that declared it onto the entry file's directory (posix, no I/O).
 export function joinPath(dir, p) {
   if (!dir || /^([a-z][a-z0-9+.-]*:|\/|#)/i.test(p)) return p;
+  if (/^[a-z][a-z0-9+.-]*:/i.test(dir)) return new URL(p, dir + '/').href;
   const out = [];
   for (const seg of `${dir}/${p}`.split('/')) {
     if (!seg || seg === '.') continue;
     if (seg === '..' && out.length && out.at(-1) !== '..') out.pop(); else out.push(seg);
   }
-  return out.join('/');
+  return (dir.startsWith('/') ? '/' : '') + out.join('/');
 }
 
 const E = (line, msg, file) => fail(line, msg, file ?? null);
@@ -323,7 +324,11 @@ function expandDisplay(ctx, n, scope) {
     for (const [name, items] of Object.entries(mod.doc.pools)) ctx.pools[inner.poolPrefix + name] = items;
     for (const [name, t] of Object.entries(mod.doc.tracks)) ctx.tracks[inner.trackPrefix + name] = t;
     registerVars(ctx, inner);
-    return wrap(expandNodes(ctx, mod.doc.nodes, inner, scope.file), n.line, scope.file);
+    const wrapped = wrap(expandNodes(ctx, mod.doc.nodes, inner, scope.file), n.line, scope.file);
+    wrapped.component = { name: scope.namePrefix + inst, module: n.module, file: mod.file,
+      ownerFile: scope.file, line: n.line, trackPrefix: inner.trackPrefix,
+      params: Object.fromEntries([...overrides].map(([key, v]) => [key, v.value])) };
+    return wrapped;
   } finally { ctx.depth--; }
 }
 
