@@ -5,6 +5,10 @@ size 1920x1080
 fps 30
 duration 24s
 
+# solid plates behind the name cards and the ticker: a 1-pixel PNG stretched to size (layers sit between the video and the text)
+track plate layer 3.5
+track bar layer 3.6
+
 at 0s
   video "media/reporter.mp4" on track video duration 24s loop fit cover volume 0
   audio "media/music.mp3" on track music volume 0.25 fade in 2s
@@ -15,15 +19,19 @@ at 2.5s
   text "Maya Okafor" on track name as lt1 position 5% 76% size 64 weight bold outline "#000" 4 duration 5s fade in 300ms out 300ms
 with lt1
   text "Harbour Authority spokesperson" on track role position 5% 84% size 36 weight 300 color "#f1d9aa" outline "#000" 3 duration 5s fade in 500ms out 300ms
+  image "media/solid-navy.png" on track plate position 0% 84.3% width 840 height 190 fit fill opacity 0.85 duration 5s fade in 300ms out 300ms
 at 10s
   text "Dr. Ilan Peretz" on track name as lt2 position 5% 76% size 64 weight bold outline "#000" 4 duration 5s fade in 300ms out 300ms
 with lt2
   text "Transport economist, Northwind University" on track role position 5% 84% size 36 weight 300 color "#f1d9aa" outline "#000" 3 duration 5s fade in 500ms out 300ms
+  image "media/solid-navy.png" on track plate position 0% 84.3% width 840 height 190 fit fill opacity 0.85 duration 5s fade in 300ms out 300ms
 at 17.5s
   text "Priya Raman" on track name as lt3 position 5% 76% size 64 weight bold outline "#000" 4 duration 5s fade in 300ms out 300ms
 with lt3
   text "Reporting from downtown" on track role position 5% 84% size 36 weight 300 color "#f1d9aa" outline "#000" 3 duration 5s fade in 500ms out 300ms
+  image "media/solid-navy.png" on track plate position 0% 84.3% width 840 height 190 fit fill opacity 0.85 duration 5s fade in 300ms out 300ms
 
 # ticker: one line that scrolls right to left along the bottom edge for the whole report (240 px per second)
 at 0s
   text "MARKETS: Tech shares rally as rates hold steady   ◆   WEATHER: Clear skies expected through the weekend   ◆   TRANSIT: Harbour line back to full service   ◆   SPORT: Late goal seals the derby" on track ticker position bottom size 38 weight bold outline "#000" 3 scroll 240 duration 24s
+  image "media/solid-navy.png" on track bar position 50% 101% width 100% height 100 fit fill opacity 0.85 duration 24s

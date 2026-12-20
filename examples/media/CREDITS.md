@@ -34,4 +34,4 @@ The clips carry a silent audio track so they behave like ordinary camera files.
 ## Audio and logo
 `qew-overture.mp3` is the project's opening sting (2.8 s, stereo), made by the project author and converted from `assets/qew-overture.wav` to a 160 kbps MP3 to keep the repository small.
 
-`music.mp3` and `logo.png` are the original project samples. `voice.mp3` and `beep.mp3` are synthesized by `make-media.sh`.
+`music.mp3` and `logo.png` are the original project samples. `voice.mp3` and `beep.mp3` are synthesized by `make-media.sh`. `solid-navy.png` is a 1×1 pixel of #0b1b33, created for the news example's plates (no third-party content).
