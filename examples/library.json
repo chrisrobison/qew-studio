@@ -86,6 +86,11 @@
    "size": 1719380
   },
   {
+   "path": "media/solid-navy.png",
+   "kind": "image",
+   "size": 69
+  },
+  {
    "path": "media/voice.mp3",
    "kind": "audio",
    "size": 39671
