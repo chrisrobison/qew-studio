@@ -90,7 +90,7 @@ Parts for styling: `root toolbar source editor diagnostics view screen controls 
 
 ## Limits
 
-Live updates use declared `var` names, including component prefixes. They persist across pause/seek/loop and reset on a changed timeline. `set()` returns the playground and validates the declared type; unknown names and invalid/non-JSON values throw. The source and share/download links keep their initial values.
+Live updates use declared `var` names, including component prefixes. They persist across pause/seek/loop and reset on a changed timeline. `set()` returns the playground and validates the declared type; unknown names and invalid/non-JSON values throw. The source and share/download links keep their initial values. Top-level entry-file `initial NAME JSON` directives can explicitly set those defaults, including qualified component variables. Studio adds the Live panel, named states and current-value output capture.
 
 Nested includes load relative to each declaring file and must use HTTP(S) on the entry file’s origin. `load()` and `ready` wait for include compilation; the last good preview survives errors. Editing included source files is available in Studio’s source-file selector and component groups.
 

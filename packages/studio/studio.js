@@ -2,7 +2,7 @@
 // Web Audio mixer toggle, and (when served by `qew studio`) thumbnails and offline video render.
 // All timeline logic comes from Qew Core and all playback from the shared runtime; this file is UI only.
 import { parseFragment, decodeSource, takeHandoff } from '../playground/share.js';
-import { parse, evaluate } from '../core/index.js';
+import { parse, evaluate, hash } from '../core/index.js';
 import '../runtime/qew-player.js';
 import { collectSources, assetPaths, rewriteSources, mimeOf } from '../export/assets.js';
 import { bundleRuntime } from '../export/bundle.js';
@@ -14,7 +14,9 @@ import { createEditor } from './editor.js';
 import { attachHighlight } from './highlight.js';
 import { createLibrary } from './library.js';
 import { kindOf } from './media-kinds.js';
-import { addDisplay } from '../core/edit.js';
+import { checkedVariableValue, copyVariableValue, withVariableValues } from '../core/variables.js';
+import { createLiveControls, LiveStates, readStateDocument, statesFileName } from './live-controls.js';
+import { addDisplay, setInitialValues } from '../core/edit.js';
 import { COMPONENTS, loadComponent, componentPackage } from './components.js';
 import { ProjectSources, componentView, sourceRelativePath } from './project.js';
 
@@ -29,6 +31,7 @@ let timeline = null, baseUrl = new URL('../../examples/', import.meta.url).href,
 let componentImports = new Map();
 const componentBundles = new Map();
 let project = new ProjectSources('', baseUrl), activeFile = '', activeComponent = null, compileGeneration = 0;
+let liveOverrides = {}, stateBook = null, applyingLive = false, loadingPreview = false, mountedKey = null, resumePreview = false;
 const localMedia = new Map(); // file name -> File
 let blobUrls = {};
 const mediaErrors = new Set();
@@ -81,7 +84,12 @@ function compile(explicit = false) {
     return false;
   }
   problems(timeline.warnings.map(w => ({ kind: 'warn', line: w.line, text: w.message })));
+  liveOverrides = Object.fromEntries(Object.entries(liveOverrides).flatMap(([name, value]) => {
+    try { return [[name, checkedVariableValue(timeline, name, value)]]; } catch { return []; }
+  }));
   loadPlayer();
+  liveControls.setTimeline(timeline, liveValues());
+  $('#live-count').textContent = Object.keys(timeline.variables ?? {}).length ? `(${Object.keys(timeline.variables).length})` : '';
   $('#showname').textContent = timeline.composition.title;
   const n = timeline.clips.length;
   $('#summary').textContent = `${n} clip${n === 1 ? '' : 's'} · ${timeline.tracks.length} tracks · ${num(timeline.composition.duration)}s · ${timeline.composition.width}×${timeline.composition.height}`;
@@ -97,7 +105,11 @@ function compile(explicit = false) {
   return true;
 }
 function loadPlayer() {
+  const key = JSON.stringify(timeline) + '|' + baseUrl + '|' + JSON.stringify(blobUrls) + '|' + player.webaudio;
+  if (mountedKey === key && player.player && !loadingPreview) return;
   wantTime = Math.min(player.currentTime, timeline.composition.duration);
+  resumePreview = !player.paused;
+  mountedKey = key; loadingPreview = true;
   player.baseUrl = baseUrl;
   player.assets = Object.keys(blobUrls).length ? blobUrls : null;
   player.timeline = timeline;
@@ -105,10 +117,13 @@ function loadPlayer() {
 
 // --- player wiring ---------------------------------------------------------------------------------
 player.addEventListener('ready', () => {
+  loadingPreview = false; applyingLive = true;
+  try { for (const [name, value] of Object.entries(liveOverrides)) player.set(name, value); } finally { applyingLive = false; }
   $('#seek').max = timeline.composition.duration;
   for (const id of ['play', 'restart', 'seek']) $('#' + id).disabled = false;
   if (wantTime) player.seek(wantTime);
-  refresh();
+  if (resumePreview) player.play().catch(() => {});
+  liveControls.sync(liveValues()); refresh();
 });
 player.addEventListener('error', e => {
   const d = e.detail;
@@ -120,7 +135,7 @@ player.addEventListener('error', e => {
   if (d.line) div.onclick = () => gotoLine(d.line);
   box.append(div);
 });
-for (const t of ['timeupdate', 'play', 'pause', 'ended', 'seeked', 'variablechange']) player.addEventListener(t, refresh);
+for (const t of ['timeupdate', 'play', 'pause', 'ended', 'seeked']) player.addEventListener(t, refresh);
 
 function refresh() {
   if (!timeline) return;
@@ -130,7 +145,7 @@ function refresh() {
   $('#play').textContent = player.paused ? '▶ Play' : '❚❚ Pause';
   $('#playstate').textContent = player.ended ? 'Ended' : player.paused ? 'Paused' : 'Playing';
   tle.placePlayhead();
-  const layers = evaluate(timeline, t, { variables: player.variables }).layers;
+  const layers = evaluate(timeline, t, { variables: liveValues() }).layers;
   $('#detail').replaceChildren(...(layers.length ? layers : [null]).map(l => {
     const d = document.createElement('div');
     d.innerHTML = l ? '' : 'No active clips';
@@ -208,6 +223,79 @@ function openSource(file = '', line = 1, component = null) {
 $('#source-file').onchange = e => openSource(e.target.value);
 $('#parent-source').onclick = () => openSource();
 
+// --- live values and named states -----------------------------------------------------------------------
+function liveValues() {
+  return Object.fromEntries(Object.entries(timeline?.variables ?? {}).map(([name, declaration]) => [name,
+    copyVariableValue(Object.hasOwn(liveOverrides, name) ? liveOverrides[name] : declaration.value)]));
+}
+function setLiveValue(name, value) {
+  const checked = checkedVariableValue(timeline, name, value);
+  liveOverrides[name] = checked;
+  applyingLive = true;
+  try { if (player.player && !loadingPreview) player.set(name, checked); } finally { applyingLive = false; }
+  liveControls.sync(liveValues()); refresh();
+}
+function restoreLiveValues(values) {
+  withVariableValues(timeline, values); // validate every entry before any value changes
+  for (const [name, value] of Object.entries(values)) setLiveValue(name, value);
+}
+function resetLiveValues() {
+  liveOverrides = {}; applyingLive = true;
+  try { if (player.player && !loadingPreview) for (const [name, declaration] of Object.entries(timeline.variables ?? {})) player.set(name, declaration.value); }
+  finally { applyingLive = false; }
+  liveControls.sync(liveValues(), true); refresh();
+}
+player.addEventListener('variablechange', e => {
+  if (applyingLive || loadingPreview) return;
+  liveOverrides[e.detail.name] = copyVariableValue(e.detail.value);
+  liveControls.sync(liveValues()); refresh();
+});
+const liveControls = createLiveControls({
+  root: $('#live-controls'), getValues: liveValues, onChange: setLiveValue, onRestore: restoreLiveValues,
+  onReset: resetLiveValues, onMakeDefaults: makeSourceDefaults,
+  onDownload: text => download(statesFileName(project.name), text, 'application/json'),
+});
+function initializeLiveProject(data = null) {
+  liveOverrides = {}; mountedKey = null; loadingPreview = true;
+  let storage = null; try { storage = localStorage; } catch { /* a project download still saves its states */ }
+  const identity = data?.project || (project.local ? `local:${project.name}:${hash(project.get() + [...project.sources.keys()].sort().join('|'))}` : `url:${new URL(project.name, project.base).href}`);
+  stateBook = new LiveStates(identity, storage); stateBook.load();
+  if (data) { stateBook.states.clear(); stateBook.import(data); stateBook.persist(); }
+  liveControls.setBook(stateBook); liveControls.setTimeline({ variables: {}, components: [] }, {});
+}
+async function makeSourceDefaults(values) {
+  if (!await compile()) throw new Error($('#message').textContent);
+  withVariableValues(timeline, values);
+  project.set(activeFile, editor.value);
+  const before = snapshot(), current = liveValues();
+  const result = setInitialValues(project.get(), values);
+  past.push(before); future.length = 0;
+  internalEdit = true;
+  try {
+    project.set('', result.text); activeFile = ''; activeComponent = null; editor.value = result.text; tle.selected = null;
+    // Writing tomorrow's defaults must not change the values currently on air.
+    liveOverrides = current;
+    if (compile() !== true) throw new Error($('#message').textContent);
+  } catch (err) { past.pop(); restore(before); throw err; }
+  finally { internalEdit = false; }
+}
+
+// A render/export owns its timeline and media URLs, even if the preview changes during the job.
+async function prepareOutput(mode = 'live') {
+  const target = project;
+  if (!await compile()) throw new Error($('#message').textContent);
+  if (target !== project) throw new Error('The project changed; start the output again');
+  const values = mode === 'source' ? {} : liveValues();
+  const media = new Map(localMedia), assets = Object.fromEntries([...media].map(([path, file]) => [path, URL.createObjectURL(file)]));
+  const output = {
+    timeline: withVariableValues(timeline, values), variables: copyVariableValue(values),
+    source: project.get(), sources: Object.fromEntries([...project.sources].filter(([file]) => file)),
+    baseUrl, assets, media, name: slug(), mode,
+    close() { for (const url of Object.values(assets)) URL.revokeObjectURL(url); },
+  };
+  return output;
+}
+
 // Clicking or moving the caret in the source selects the clip on that line
 const selectFromCaret = () => {
   if (!timeline) return;
@@ -220,7 +308,7 @@ editor.addEventListener('keyup', e => { if (e.key.startsWith('Arrow') || e.key =
 // --- files ---------------------------------------------------------------------------------------------
 function setSource(text, base, name) {
   editor.value = text; baseUrl = base; project = new ProjectSources(text, base, name); activeFile = ''; activeComponent = null;
-  componentImports = new Map(); history.reset(); tle.selected = null; folderMedia = []; const result = compile(); loadFolderMedia(); return result;
+  componentImports = new Map(); initializeLiveProject(); history.reset(); tle.selected = null; folderMedia = []; const result = compile(); loadFolderMedia(); return result;
 }
 async function loadExample(name) {
   const entry = EXAMPLES.find(e => e.file === name);
@@ -271,8 +359,12 @@ async function openProjectFiles(files) {
     localMedia.set(relative, f); blobUrls[relative] = URL.createObjectURL(f);
   }
   $('#mediacount').textContent = `(${localMedia.size})`;
-  editor.value = project.get(); componentImports = new Map(); history.reset(); tle.selected = null; folderMedia = []; $('#exdesc').hidden = true;
+  let states = null, stateError = null;
+  const sidecar = files.find(f => path(f) === folder + statesFileName(entry.name));
+  if (sidecar) { try { states = readStateDocument(await sidecar.text()); } catch (err) { stateError = err.message; } }
+  editor.value = project.get(); componentImports = new Map(); initializeLiveProject(states); history.reset(); tle.selected = null; folderMedia = []; $('#exdesc').hidden = true;
   await compile();
+  if (stateError) liveControls.notify(`Could not import saved states: ${stateError}`, true);
 }
 $('#open').onchange = async e => { await openProjectFiles([...e.target.files]); e.target.value = ''; };
 $('#open-project').onchange = async e => { await openProjectFiles([...e.target.files]); e.target.value = ''; };
@@ -309,6 +401,7 @@ $('#save-project').onclick = async () => {
     const prefix = 'project/'.repeat(depth);
     const archivePath = p => decodeURIComponent(new URL(p, `https://qew.invalid/${prefix}`).pathname.slice(1));
     for (const [file, text] of project.sources) files.push({ name: archivePath(file || project.name), data: enc.encode(text) });
+    files.push({ name: archivePath(statesFileName(project.name)), data: enc.encode(stateBook.serialize()) });
     for (const source of assets) files.push({ name: archivePath(source), data: await fetchAsset(source) });
     download(`${slug()}-project.zip`, zip(files), 'application/zip');
   } catch (err) { msg(`Could not save project: ${err.message}`, true); }
@@ -397,21 +490,21 @@ async function loadFolderMedia() {
   refreshLibrary();
 }
 const setTab = name => {
-  const lib = name === 'library';
-  $('aside').classList.toggle('show-library', lib);
-  $('#library').hidden = !lib;
-  $('#tab-source').setAttribute('aria-selected', String(!lib)); $('#tab-library').setAttribute('aria-selected', String(lib));
+  const lib = name === 'library', live = name === 'live';
+  $('aside').classList.toggle('show-library', lib); $('aside').classList.toggle('show-live', live);
+  $('#library').hidden = !lib; $('#live-controls').hidden = !live;
+  for (const tab of ['source', 'library', 'live']) $('#tab-' + tab).setAttribute('aria-selected', String(name === tab));
   try { localStorage.setItem('qew-studio-tab', name); } catch { /* storage blocked */ }
 };
-$('#tab-source').onclick = () => setTab('source');
-$('#tab-library').onclick = () => setTab('library');
-try { if (localStorage.getItem('qew-studio-tab') === 'library') setTab('library'); } catch { /* storage blocked */ }
+for (const tab of ['source', 'library', 'live']) $('#tab-' + tab).onclick = () => setTab(tab);
+try { const saved = localStorage.getItem('qew-studio-tab'); if (['library', 'live'].includes(saved)) setTab(saved); } catch { /* storage blocked */ }
 
 // --- export ----------------------------------------------------------------------------------------------
-async function fetchAsset(source) {
-  const local = localMedia.get(source) ?? localMedia.get(source.split('/').pop());
+async function fetchAsset(source, output = null) {
+  const media = output?.media ?? localMedia;
+  const local = media.get(source) ?? media.get(source.split('/').pop());
   if (local) return new Uint8Array(await local.arrayBuffer());
-  const res = await fetch(new URL(source, baseUrl));
+  const res = await fetch(new URL(source, output?.baseUrl ?? baseUrl));
   if (!res.ok) throw new Error(`${source}: ${res.status}`);
   return new Uint8Array(await res.arrayBuffer());
 }
@@ -420,26 +513,27 @@ const toDataUrl = (bytes, mime) => new Promise((ok, no) => {
 });
 async function exportHtml(mode) {
   document.querySelector('.menu').open = false;
-  if (!await compile()) return;
-  msg('Exporting…');
+  let output;
   try {
+    output = await prepareOutput($('#export-values').value);
+    msg('Exporting…');
     const runtime = await bundleRuntime(p => fetch(new URL(`../${p}`, import.meta.url)).then(r => { if (!r.ok) throw new Error(`${p}: ${r.status}`); return r.text(); }));
-    const sources = collectSources(timeline).map(s => s.source);
+    const sources = collectSources(output.timeline).map(s => s.source);
     const bytes = new Map(), failed = [];
-    await Promise.all(sources.map(async s => { try { bytes.set(s, await fetchAsset(s)); } catch (e) { failed.push(e.message); } }));
+    await Promise.all(sources.map(async s => { try { bytes.set(s, await fetchAsset(s, output)); } catch (e) { failed.push(e.message); } }));
     if (failed.length) throw new Error(`missing media: ${failed.join('; ')}. Use “Add media” or fix the path.`);
     if (mode === 'single') {
       const assets = {};
       for (const s of sources) assets[s] = await toDataUrl(bytes.get(s), mimeOf(s));
-      download(`${slug()}.html`, buildHtml({ timeline, assets, runtime }), 'text/html');
+      download(`${output.name}.html`, buildHtml({ timeline: output.timeline, assets, runtime }), 'text/html');
     } else {
       const map = assetPaths(sources, 'assets');
-      const files = [{ name: 'index.html', data: new TextEncoder().encode(buildHtml({ timeline: rewriteSources(timeline, map), runtime })) }];
+      const files = [{ name: 'index.html', data: new TextEncoder().encode(buildHtml({ timeline: rewriteSources(output.timeline, map), runtime })) }];
       for (const s of sources) files.push({ name: map[s], data: bytes.get(s) });
-      download(`${slug()}.zip`, zip(files), 'application/zip');
+      download(`${output.name}.zip`, zip(files), 'application/zip');
     }
     msg('Exported ✓');
-  } catch (e) { msg(`Export failed: ${e.message}`, true); }
+  } catch (e) { msg(`Export failed: ${e.message}`, true); } finally { output?.close(); }
 }
 $('#export-single').onclick = () => exportHtml('single');
 $('#export-zip').onclick = () => exportHtml('zip');
@@ -461,7 +555,7 @@ else { let saved = null; try { saved = localStorage.getItem('qew-studio-mixer');
 // --- thumbnails and render (need the `qew studio` server) ---------------------------------------------------
 const api = path => new URL(path, location.href);
 const mediaBase = () => new URL(baseUrl, location.href).pathname.replace(/[^/]*$/, '');
-const request = extra => ({ source: project.get(), sources: Object.fromEntries([...project.sources].filter(([file]) => file)), base: mediaBase(), seed: /^\s*seed\s+daily/m.test(project.get()) ? undefined : 'studio', ...extra });
+const request = (output, extra) => ({ source: output.source, sources: output.sources, variables: output.variables, base: new URL(output.baseUrl).pathname.replace(/[^/]*$/, ''), seed: /^\s*seed\s+daily/m.test(output.source) ? undefined : 'studio', ...extra });
 let caps = null;
 async function detectServer() {
   // GitHub Pages has no server: skip the probe there rather than log a 404 on every visit
@@ -485,22 +579,23 @@ const fail = (box, text) => { const d = document.createElement('div'); d.classNa
 let thumbUrl = null;
 async function captureThumb() {
   const box = $('#thumb-result'), btn = $('#thumb-go');
-  if (!await compile()) { fail(box, 'Fix the script errors first.'); return; }
+  let output;
   btn.disabled = true; box.replaceChildren(Object.assign(document.createElement('span'), { className: 'hint', textContent: 'Rendering…' }));
   try {
-    const format = $('#thumb-format').value, at = Math.min(+$('#thumb-at').value || 0, timeline.composition.duration - 0.001);
+    output = await prepareOutput($('#thumb-values').value);
+    const format = $('#thumb-format').value, at = Math.min(+$('#thumb-at').value || 0, output.timeline.composition.duration - 0.001);
     let blob;
     if ($('#thumb-engine').value === 'server' && caps?.thumb) {
-      const res = await fetch(api('/api/thumb'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(request({ at, format })) });
+      const res = await fetch(api('/api/thumb'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(request(output, { at, format })) });
       if (!res.ok) throw new Error(await errorText(res));
       blob = await res.blob();
     } else {
-      blob = await paintStill(timeline, at, { type: `image/${format}`, baseUrl, assets: Object.keys(blobUrls).length ? blobUrls : undefined });
+      blob = await paintStill(output.timeline, at, { type: `image/${format}`, baseUrl: output.baseUrl, assets: output.assets });
     }
     if (thumbUrl) URL.revokeObjectURL(thumbUrl);
     thumbUrl = showImage(box, blob);
-    const a = $('#thumb-save'); a.href = thumbUrl; a.download = `${slug()}-${(+$('#thumb-at').value).toFixed(1)}s.${format === 'jpeg' ? 'jpg' : 'png'}`; a.hidden = false;
-  } catch (e) { fail(box, e.message); $('#thumb-save').hidden = true; } finally { btn.disabled = false; }
+    const a = $('#thumb-save'); a.href = thumbUrl; a.download = `${output.name}-${(+$('#thumb-at').value).toFixed(1)}s.${format === 'jpeg' ? 'jpg' : 'png'}`; a.hidden = false;
+  } catch (e) { fail(box, e.message); $('#thumb-save').hidden = true; } finally { output?.close(); btn.disabled = false; }
 }
 $('#thumb').onclick = () => {
   if (!timeline) return;
@@ -557,11 +652,11 @@ $('#render-cancel').onclick = () => renderAbort?.abort();
 $('#renderdlg').addEventListener('cancel', e => { if (renderAbort) e.preventDefault(); }); // Esc must not hide a running render
 $('#render-close').onclick = () => renderAbort?.abort();
 
-const RENDER_INPUTS = ['render-go', 'render-engine', 'render-format', 'render-fps', 'render-quality', 'render-audio'];
+const RENDER_INPUTS = ['render-go', 'render-engine', 'render-format', 'render-fps', 'render-quality', 'render-audio', 'render-values'];
 /** Server render: stream NDJSON progress, resolve to { url, ...info }. */
 async function serverRender(opts, ui) {
   const res = await fetch(api('/api/render'), { method: 'POST', signal: opts.signal, headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(request({ format: opts.format, fps: opts.fps, crf: QUALITY[opts.quality].crf, audio: opts.audio })) });
+    body: JSON.stringify(request(opts.output, { format: opts.format, fps: opts.fps, crf: QUALITY[opts.quality].crf, audio: opts.audio })) });
   if (!res.ok) throw new Error(await errorText(res));
   const reader = res.body.getReader(), dec = new TextDecoder();
   let buf = '', done = null;
@@ -583,9 +678,9 @@ async function serverRender(opts, ui) {
 }
 /** Browser render: WebCodecs + built-in muxers; resolve to { url (blob:), ...info }. */
 async function localRender(opts, ui) {
-  const r = await browserRender(timeline, {
-    format: opts.format, fps: opts.fps, audio: opts.audio, baseUrl, assets: Object.keys(blobUrls).length ? blobUrls : undefined, signal: opts.signal,
-    bitrate: Math.max(1e6, Math.min(25e6, timeline.composition.width * timeline.composition.height * (opts.fps ?? timeline.composition.fps) * QUALITY[opts.quality].bpp)),
+  const r = await browserRender(opts.output.timeline, {
+    format: opts.format, fps: opts.fps, audio: opts.audio, baseUrl: opts.output.baseUrl, assets: opts.output.assets, signal: opts.signal,
+    bitrate: Math.max(1e6, Math.min(25e6, opts.output.timeline.composition.width * opts.output.timeline.composition.height * (opts.fps ?? opts.output.timeline.composition.fps) * QUALITY[opts.quality].bpp)),
     onProgress: p => ui.progress(p.phase === 'video' ? p.frame / p.frames : p.phase === 'finish' ? 1 : 0, p.phase === 'audio' ? 'Mixing and encoding audio…' : p.phase === 'finish' ? 'Writing the file…' : `Rendering frame ${p.frame} of ${p.frames} (${fmt(p.time)})`),
   });
   return { url: URL.createObjectURL(r.blob), size: r.blob.size, frames: r.frames, fps: r.fps, width: r.width, height: r.height, audio: r.audio, warnings: r.warnings };
@@ -598,8 +693,10 @@ $('#render-go').onclick = async () => {
   $('#render-cancel').hidden = false; $('#render-save').hidden = true; bar.hidden = false; bar.value = 0; box.replaceChildren();
   const status = Object.assign(document.createElement('div'), { className: 'hint', textContent: 'Starting…' }); box.append(status);
   const ui = { progress: (v, text) => { bar.value = v; status.textContent = text; } };
+  let output;
   try {
-    const opts = { format, fps: +$('#render-fps').value || undefined, quality: $('#render-quality').value, audio: $('#render-audio').checked, signal: renderAbort.signal };
+    output = await prepareOutput($('#render-values').value);
+    const opts = { output, format, fps: +$('#render-fps').value || undefined, quality: $('#render-quality').value, audio: $('#render-audio').checked, signal: renderAbort.signal };
     const done = await (engine === 'server' ? serverRender : localRender)(opts, ui);
     bar.value = 1;
     if (renderBlobUrl) { URL.revokeObjectURL(renderBlobUrl); renderBlobUrl = null; }
@@ -607,12 +704,13 @@ $('#render-go').onclick = async () => {
     const video = Object.assign(document.createElement('video'), { src: done.url, controls: true });
     const info = Object.assign(document.createElement('div'), { className: 'hint', textContent: `${done.width}×${done.height} · ${done.frames} frames @ ${done.fps} fps · ${(done.size / 1048576).toFixed(1)} MB${done.audio ? ' · with audio' : ' · no audio'}${done.warnings?.length ? ` · ${done.warnings.length} warning(s): ${done.warnings.join('; ')}` : ''}` });
     box.replaceChildren(video, info);
-    const a = $('#render-save'); a.href = done.url; a.download = `${slug()}.${format}`; a.hidden = false;
+    const a = $('#render-save'); a.href = done.url; a.download = `${output.name}.${format}`; a.hidden = false;
     msg('Render finished ✓');
   } catch (e) {
     bar.hidden = true;
     fail(box, e.name === 'AbortError' || /cancelled/.test(e.message) ? 'Render cancelled.' : e.message);
   } finally {
+    output?.close();
     renderAbort = null; $('#render-cancel').hidden = true;
     for (const id of RENDER_INPUTS) $('#' + id).disabled = false;
     refreshRenderOptions();
@@ -620,7 +718,7 @@ $('#render-go').onclick = async () => {
 };
 
 // Test hook: lets browser tests drive Studio without synthesizing clicks.
-window.qewStudio = { editor: tle, history, player, compile, library, addLocalFiles, addComponent, get timeline() { return timeline; }, setSource, openSource, openProjectFiles, get project() { return project; }, get activeFile() { return activeFile; } };
+window.qewStudio = { editor: tle, history, player, compile, library, addLocalFiles, addComponent, get timeline() { return timeline; }, setSource, openSource, openProjectFiles, get project() { return project; }, get activeFile() { return activeFile; }, liveControls, liveValues, setLiveValue, restoreLiveValues, resetLiveValues, makeSourceDefaults, prepareOutput, get states() { return stateBook; } };
 window.qewStudio.setMixer = setMixer; Object.defineProperty(window.qewStudio, 'server', { get: () => caps });
 await loadExampleList();
 const wanted = new URLSearchParams(location.search).get('example'); // deep link from the examples gallery

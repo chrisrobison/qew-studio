@@ -2,7 +2,7 @@
 // Depends only on Qew Core's evaluator and the DOM. All timeline decisions come from evaluate(); this
 // file only maps that state onto <video>/<audio>/<img>/<div> elements and keeps media in sync.
 import { evaluate, mediaPosition } from '../core/evaluator.js';
-import { copyVariableValue, variableDeclaration, checkedVariableValue } from './variables.js';
+import { copyVariableValue, variableDeclaration, checkedVariableValue } from '../core/variables.js';
 import { clamp } from '../core/time.js';
 import { WebAudioMixer } from './mixer.js';
 import { boxSpec, textSpec, scrollX, textBaseCss } from './layout.js';

@@ -456,3 +456,20 @@ never silently ignores a typo. The most common ones:
 * **`#fff` versus comments.** `# note` (with a space) is a comment; `#fff` is a colour. Colours in quotes work too: `"#fff"`.
 * **Can't hear `pan`?** Panning needs the Web Audio mixer: turn on **Mixer** in Studio, or add `webaudio` to `<qew-player>`.
 * **Media not found.** Paths are relative to the `.qew` file. In Studio, load files with **Add media** (they match by file name).
+
+## Live controls and saved looks
+
+Open **Live** in Studio to edit declared variables while the composition plays. Save a named state such as “Breaking news,” then select it and press **Restore** to recall those values. This leaves your source untouched. **Save project** includes the state definitions; you can also download/import them separately.
+
+To give a saved state a permanent starting value, choose it and press **Make defaults**. Studio adds explicit entry-file values, so different instances can have different defaults while still sharing a component source. This source edit can be undone. For a simple title, the result looks like:
+
+```qew
+show "Saved title"
+duration 5s
+var headline "Daily update"
+initial headline "Breaking news"
+at 0s
+  text $headline position center size 64 duration 5s
+```
+
+Text controls apply as you type. Finish number and JSON fields to apply them; invalid values show an error. Reset uses the source defaults. For export, thumbnails and video, **Current live values** captures the look on screen, while **Source defaults** uses the saved starting values. Later live changes do not alter an output job already in progress.

@@ -40,4 +40,6 @@ player.variables; // copied snapshot
 player.addEventListener('variablechange', e => console.log(e.detail)); // { name, value, previous }
 ```
 
-Visible text updates immediately without restarting media or changing playback time. Updates persist across seeks and loops, reset on load, and belong only to this player. `set()` returns the player. Unknown names throw `RangeError`; incompatible types and values outside finite, acyclic JSON throw `TypeError`. Object variables are replaced as a whole. Runtime values do not rewrite the compiled timeline or source; ordinary exports use declared initial values.
+Visible text updates immediately without restarting media or changing playback time. Updates persist across seeks and loops, reset on load, and belong only to this player. `set()` returns the player. Unknown names throw `RangeError`; incompatible types and values outside finite, acyclic JSON throw `TypeError`. Object variables are replaced as a whole. Runtime values do not rewrite the compiled timeline or source. Studio can capture them for output or save a named state as source defaults.
+
+Entry sources may set per-instance defaults with `initial ticker.headline "Breaking news"` at top level. This applies after includes are expanded and does not edit the shared component file. `initial` uses JSON values and rejects unknown names or incompatible types. An HTML export captured from Studio starts with the values selected for that export; it remains editable through `set()`.

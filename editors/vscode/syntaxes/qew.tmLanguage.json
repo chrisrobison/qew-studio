@@ -42,7 +42,7 @@
       "captures": { "1": { "name": "entity.name.function.clip.qew-timeline" } }
     },
     "toplevel": {
-      "match": "^\\s*(show|size|fps|duration|bpm|key|seed|track|pool|stop|fade|css)(?![\\w-])",
+      "match": "^\\s*(show|size|fps|duration|bpm|key|seed|track|pool|stop|fade|css|initial)(?![\\w-])",
       "captures": { "1": { "name": "keyword.other.command.qew-timeline" } }
     },
     "time": {

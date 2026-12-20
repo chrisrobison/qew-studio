@@ -247,6 +247,28 @@ The **Library** tab beside the source is a shelf of things you can drag into the
 The server paths run on the machine that serves Studio (headless Chrome + ffmpeg), so they need `qew studio`; without it only the in-browser options are offered. Server-side thumbnails and renders resolve media relative to the script's folder on disk, so files added with
 “Add media” (which live only in the browser) are not available to them; the in-browser thumbnail and render use them. The server listens on 127.0.0.1 only. It rejects requests whose `Host` is not this server (DNS rebinding), cross-origin browser requests, and POSTs that are not `application/json`; a `base` folder or a media path (`../x.jpg`, or a symlink) that resolves outside its root is refused. It keeps the last three finished renders for download and deletes older ones. See `packages/studio/server.js` for the API.
 
+### Live controls and named states
+
+The **Live** tab generates controls for every declared variable, grouped by component instance. Text applies while you type; finish number and JSON fields to apply them. Checkboxes edit booleans, and list/object fields use JSON. Invalid values stay out of playback. **Reset live values** restores the current source defaults. Ordinary live edits do not change the source or enter source undo history; compatible values survive recompilation, pause, seek and loops.
+
+Give the current look a name, such as “Guest 1” or “Breaking news,” then **Save state**. Select a saved state and **Restore** it without interrupting playback. State values are copied and validated together before applying, so an incompatible state cannot partially change a composition. States persist in browser storage and travel with **Save project** in `<entry>.states.json` (for example, `main.states.json`). **Download states** and **Import states** let you move them separately. Opening a project folder recognizes its state file; a named state is restored only when you choose it. If browser storage is unavailable, use a download or project ZIP to keep the states.
+
+**Make defaults** writes the selected saved state into the main `.qew` file as explicit `initial` values. It selects the edited main file for saving, is an undoable source edit, leaves the values currently on air intact, and keeps shared component files unchanged. The entry file can set different defaults for instances of the same component:
+
+```qew
+initial guest.name "Maya Okafor"
+initial expert.name "Dr. Ilan Peretz"
+initial ticker.headline "BREAKING: The first ferry is arriving now"
+```
+
+`initial` takes a JSON value and must be top-level in the main file. It applies after includes and component namespaces have resolved, and rejects unknown variable names or incompatible types. Lists and objects can be written as JSON too. It does not change timing or make other clip properties mutable.
+
+### Output values
+
+HTML export, Thumbnail and Render video each offer **Current live values** (the default) or **Source defaults**. Starting an output captures an independent timeline and local-media URLs; later live edits do not change that job. Browser and server output use the same frozen values. HTML exports start with the captured values and still support `player.set()` afterward. A video renders the full composition with that fixed look; a thumbnail captures the selected time.
+
+The pure `withVariableValues(timeline, values)` helper creates a validated snapshot without modifying its inputs. Node `buildPresentation`, `renderStill` and `renderVideo` also accept a `variables` map for the same behavior. Server render/thumbnail requests validate their `variables` against the compiled source. Browser-only media still require browser output.
+
 ### Included files and components
 
 Studio and the browser player load nested `include` files from the same origin, relative to the file containing each include. `include` makes definitions or a component available; `display` places a component instance at the enclosing block’s time.
@@ -266,7 +288,7 @@ The player resolves all includes before `ready`, then plays one flattened timeli
 
 ## Status
 
-**Implemented and tested** (`npm test`: over 260 tests, including headless-Chrome and ffmpeg integration tests that are skipped when those are not found; set `CHROME_BIN` / `FFMPEG_BIN` to point at them):
+**Implemented and tested** (`npm test`: over 280 tests, including headless-Chrome and ffmpeg integration tests that are skipped when those are not found; set `CHROME_BIN` / `FFMPEG_BIN` to point at them):
 language v0.5, Timeline IR 0.5 (players also read 0.2 to 0.4), deterministic evaluator, web renderer with stall handling, opt-in Web Audio mixer,
 `<qew-player>`, HTML export (embedded, directory, external runtime), video render and stills (in the browser, or on a server / CLI with ffmpeg), Studio with a visual timeline editor and a drag-and-drop Library.
 
@@ -278,7 +300,7 @@ scenes, `for`, bare `fade T`, the `stateAt` facade).
 
 **Known limitations**
 * Browser includes must be served over HTTP(S) from the entry file’s origin, or imported together through Studio’s Open project. The pure synchronous `compileTimeline(source)` API still needs an already-loaded document graph; use `compileProject` for fetching includes.
-* Live variables bind text content only. Their values persist across pause, seek and loops, and reset when a new timeline is loaded. Runtime updates are ephemeral; source files, downloads and ordinary video renders retain their declared initial values.
+* Live variables bind text content only. The player resets them on timeline load; Studio preserves compatible live overrides across recompiles. Source downloads retain their defaults until **Make defaults** writes the selected state into the main source. Studio outputs default to **Current live values**, with **Source defaults** available as an explicit choice.
 * Default audio uses `HTMLMediaElement` (tens of ms of sync jitter); use `webaudio` for sample-accurate audio clips. A video's own sound is always element-based.
 * Browser autoplay policy; seeking video with sparse keyframes can be coarse in live playback (offline render waits for exact frames).
 * Fades and crossfades are linear (audio can use `curve equal-power`). Text styling is font/weight/italic/outline/size/colour/position.

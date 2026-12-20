@@ -125,6 +125,46 @@ function boundText(parts, get) {
   }).join('');
 }
 
+// --- core/variables.js
+// Validated JSON state shared by source defaults, live player values and frozen output timelines.
+// Clone at API boundaries so callers cannot change state by mutating a supplied object.
+function copyVariableValue(value, seen = new Set()) {
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') return value;
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value !== 'object' || seen.has(value)) throw new TypeError('Variable values must be finite JSON values without cycles');
+  const prototype = Object.getPrototypeOf(value);
+  if (!Array.isArray(value) && prototype !== null && Object.getPrototypeOf(prototype) !== null) throw new TypeError('Variable objects must be plain objects');
+  seen.add(value);
+  try {
+    return Array.isArray(value) ? value.map(v => copyVariableValue(v, seen))
+      : Object.fromEntries(Object.entries(value).map(([key, v]) => [key, copyVariableValue(v, seen)]));
+  } finally { seen.delete(value); }
+}
+
+function variableDeclaration(timeline, name) {
+  if (typeof name !== 'string') throw new TypeError('A variable name must be a string');
+  if (!Object.hasOwn(timeline.variables ?? {}, name)) throw new RangeError(`Unknown runtime variable '${name}'`);
+  return timeline.variables[name];
+}
+
+function checkedVariableValue(timeline, name, value) {
+  const declaration = variableDeclaration(timeline, name);
+  const expected = declaration.type === 'array' ? 'array' : ['color', 'time'].includes(declaration.type) ? 'string' : declaration.type;
+  const actual = value === null ? 'null' : Array.isArray(value) ? 'array' : typeof value;
+  if (actual !== expected) throw new TypeError(`Variable '${name}' expects ${expected}, got ${actual}`);
+  return copyVariableValue(value);
+}
+
+/** Freeze a validated set of live values into an independent, renderer-ready timeline. */
+function withVariableValues(timeline, values = {}) {
+  if (!values || Array.isArray(values) || typeof values !== 'object') throw new TypeError('Variable values must be an object keyed by variable name');
+  const checked = Object.fromEntries(Object.entries(values).map(([name, value]) => [name, checkedVariableValue(timeline, name, value)]));
+  const snapshot = structuredClone(timeline);
+  for (const [name, value] of Object.entries(checked)) snapshot.variables[name].value = value;
+  for (const clip of snapshot.clips) if (clip.bind) clip.text = boundText(clip.bind, name => snapshot.variables[name]?.value);
+  return snapshot;
+}
+
 // --- core/parser.js
 // Qew Core: source text -> abstract syntax tree. Indentation-based, strict, line-numbered errors.
 
@@ -152,6 +192,21 @@ function lexSpans(s) {
     else out.push({ text: t, start, end });
   }
   return out;
+}
+/** Locate the JSON value on an initial line, ignoring a trailing comment outside JSON strings. */
+function initialValueSpan(raw) {
+  const prefix = /^\s*initial\s+\S+\s+/.exec(raw);
+  if (!prefix) throw new Error('initial needs a variable name and JSON value');
+  const start = prefix[0].length;
+  let quoted = false, escaped = false, end = raw.length;
+  for (let i = start; i < raw.length; i++) {
+    const ch = raw[i];
+    if (quoted) { if (escaped) escaped = false; else if (ch === '\\') escaped = true; else if (ch === '"') quoted = false; }
+    else if (ch === '"') quoted = true;
+    else if (ch === '#' && (i + 1 === raw.length || /\s/.test(raw[i + 1]))) { end = i; break; }
+  }
+  while (end > start && /\s/.test(raw[end - 1])) end--;
+  return { start, end };
 }
 const isQuoted = t => t?.startsWith('"');
 function str(tok, line) {
@@ -397,7 +452,7 @@ function parse(source, { module = false } = {}) {
   const doc = {
     title: 'Untitled', bpm: 85, key: 'Am', seed: 'fixed', duration: 120,
     width: 1920, height: 1080, fps: 30, pools: {}, tracks: {}, names: {}, nodes: [],
-    decls: [], includes: [], sequences: {}, css: [],
+    decls: [], includes: [], sequences: {}, css: [], initials: [],
   };
   const stack = [{ indent: -1, type: 'root', nodes: doc.nodes }];
   const register = (node, line) => {
@@ -445,6 +500,16 @@ function parse(source, { module = false } = {}) {
       if (op !== 'param' || words.length !== 3 || !DECL_NAME.test(words[1]) || words[1].includes('.')) fail(line, "expected 'param NAME VALUE' under display");
       if (parent.node.params.some(p => p.name === words[1])) fail(line, `duplicate param '${words[1]}'`);
       parent.node.params.push({ name: words[1], value: valueOf(words[2], line), line });
+      continue;
+    }
+    if (op === 'initial') {
+      if (parent.type !== 'root' || module) fail(line, "'initial' belongs at the top level of the main file");
+      if (!DECL_NAME.test(words[1] || '')) fail(line, "expected a variable name after 'initial'");
+      if (doc.initials.some(item => item.name === words[1])) fail(line, `duplicate initial value '${words[1]}'`);
+      let value;
+      try { const span = initialValueSpan(raw); value = JSON.parse(raw.slice(span.start, span.end)); }
+      catch { fail(line, "expected a JSON value after the initial variable name"); }
+      doc.initials.push({ name: words[1], value, line });
       continue;
     }
     if (op === 'const' || op === 'param' || op === 'var') {
@@ -572,6 +637,7 @@ function parse(source, { module = false } = {}) {
 
 
 
+
 const TIME_RE = /^\d+(?:\.\d+)?(?:ms|s|m|h|bars?)$/;
 const COLOR = /^#[0-9a-fA-F]{3,8}$/;
 const MAX_DEPTH = 32;
@@ -616,6 +682,17 @@ function link(doc, { params = {} } = {}) {
   registerVars(ctx, root);
   const nodes = expandNodes(ctx, doc.nodes, root, null);
   for (const run of ctx.pending) run();
+  // Entry-file defaults address the final namespace, so instances of a shared file can start differently.
+  const declarations = { variables: Object.fromEntries([...ctx.vars].map(([name, entry]) => [name, { type: entry.type, value: entry.value }])) };
+  for (const initial of doc.initials ?? []) {
+    try { const value = checkedVariableValue(declarations, initial.name, initial.value); ctx.vars.get(initial.name).value = value; }
+    catch (err) { E(initial.line, err.message); }
+  }
+  const refreshBindings = list => { for (const node of list) {
+    if (node.bind) node.value = boundText(node.bind, name => ctx.vars.get(name)?.value);
+    if (node.children) refreshBindings(node.children);
+  } };
+  refreshBindings(nodes);
 
   // Event names are file-global (after qualification): rebuild the registry and reject collisions.
   const names = {};
@@ -888,7 +965,7 @@ function expandDisplay(ctx, n, scope) {
     registerVars(ctx, inner);
     const wrapped = wrap(expandNodes(ctx, mod.doc.nodes, inner, scope.file), n.line, scope.file);
     wrapped.component = { name: scope.namePrefix + inst, module: n.module, file: mod.file,
-      ownerFile: scope.file, line: n.line, trackPrefix: inner.trackPrefix,
+      ownerFile: scope.file, line: n.line, trackPrefix: inner.trackPrefix, variablePrefix: inner.varPrefix,
       params: Object.fromEntries([...overrides].map(([key, v]) => [key, v.value])) };
     return wrapped;
   } finally { ctx.depth--; }
@@ -1295,36 +1372,6 @@ function fetchReader(base, fetchImpl = globalThis.fetch) {
     if (res.url && new URL(res.url).origin !== b.origin) throw Object.assign(new Error(`${rel} redirected to another origin`), { code: 'ESCAPE' });
     return res.text();
   };
-}
-
-// --- runtime/variables.js
-// Live values belong to a player, never to its reusable Timeline IR. Clone at the API boundary so
-// callers and event listeners cannot change a running composition by mutating a supplied object.
-function copyVariableValue(value, seen = new Set()) {
-  if (value === null || typeof value === 'string' || typeof value === 'boolean') return value;
-  if (typeof value === 'number' && Number.isFinite(value)) return value;
-  if (typeof value !== 'object' || seen.has(value)) throw new TypeError('Variable values must be finite JSON values without cycles');
-  const prototype = Object.getPrototypeOf(value);
-  if (!Array.isArray(value) && prototype !== null && Object.getPrototypeOf(prototype) !== null) throw new TypeError('Variable objects must be plain objects');
-  seen.add(value);
-  try {
-    return Array.isArray(value) ? value.map(v => copyVariableValue(v, seen))
-      : Object.fromEntries(Object.entries(value).map(([key, v]) => [key, copyVariableValue(v, seen)]));
-  } finally { seen.delete(value); }
-}
-
-function variableDeclaration(timeline, name) {
-  if (typeof name !== 'string') throw new TypeError('A variable name must be a string');
-  if (!Object.hasOwn(timeline.variables ?? {}, name)) throw new RangeError(`Unknown runtime variable '${name}'`);
-  return timeline.variables[name];
-}
-
-function checkedVariableValue(timeline, name, value) {
-  const declaration = variableDeclaration(timeline, name);
-  const expected = declaration.type === 'array' ? 'array' : ['color', 'time'].includes(declaration.type) ? 'string' : declaration.type;
-  const actual = value === null ? 'null' : Array.isArray(value) ? 'array' : typeof value;
-  if (actual !== expected) throw new TypeError(`Variable '${name}' expects ${expected}, got ${actual}`);
-  return copyVariableValue(value);
 }
 
 // --- runtime/mixer.js

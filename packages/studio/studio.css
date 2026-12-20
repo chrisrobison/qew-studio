@@ -176,3 +176,17 @@ aside.show-library .project-files{display:none}
 .component-child .tlabel{background:#191e2b}.external-clip{cursor:pointer;border-style:dashed}.component-params{display:grid;gap:6px;padding:10px 0}
 .ltile.component .thumb{background:linear-gradient(135deg,#313352,#182a3b);color:#e7b958;font-size:18px;font-weight:700}
 .ltile.component{border-color:#655987}
+
+/* Live values and saved looks share the preview, without taking source-editor space. */
+aside.show-live .edwrap,aside.show-live .project-files,aside.show-live #problems,aside.show-live footer{display:none}
+.live-panel{padding:14px 18px;overflow:auto;flex:1;min-height:0}.live-panel[hidden]{display:none}
+.live-panel .hint{color:var(--muted);font-size:12px;margin:0 0 10px}.live-group{border-top:1px solid var(--edge);margin-top:14px;padding-top:10px}
+.live-group>summary{border:0;background:none;padding:0;font-weight:700;color:var(--accent)}
+.live-field{display:grid;gap:5px;margin:12px 0;color:var(--fg)}.live-field>small{font-size:11px;color:var(--muted)}
+.live-input,.live-states>input{background:#0d1016;color:var(--fg);border:1px solid #414a59;border-radius:6px;padding:8px;font:inherit;width:100%;min-width:0}
+.live-input[type=checkbox]{width:20px;height:20px;accent-color:var(--accent)}textarea.live-input{resize:vertical;min-height:54px}
+.live-input[aria-invalid=true]{border-color:#f28e8e}.live-field>.live-error,.live-status.error{color:#f28e8e}
+.live-states{border-top:1px solid var(--edge);margin-top:20px;padding-top:12px;display:grid;gap:9px}.live-states h3{font-size:14px;margin:0}
+.live-actions{display:flex;flex-wrap:wrap;gap:7px}.live-panel button{padding:6px 10px;font-size:12px}.live-status{color:var(--muted);font-size:12px;margin-top:12px}
+.menu label{display:grid;gap:5px;padding:6px}.tabs{flex-wrap:wrap}.panelhead #message{min-width:0;font-size:12px;text-align:right}
+.live-states{grid-template-columns:minmax(0,1fr) auto}.live-states h3,.live-states>select,.live-states>.live-actions{grid-column:1 / -1}

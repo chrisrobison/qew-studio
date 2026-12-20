@@ -20,7 +20,7 @@
     <label class="toggle" id="mixerlabel" title="Play audio clips through the Web Audio mixer: sample-accurate loops and in-points, and stereo pan"><input type="checkbox" id="mixer"> Mixer</label>
     <button id="thumb" title="Save the frame at the playhead as an image">Thumbnail</button>
     <button id="render" title="Render the whole show to a video file" disabled>Render…</button>
-    <details class="menu"><summary>Export HTML ▾</summary><div><button id="export-single">Single HTML file<br><small>media embedded</small></button><button id="export-zip">HTML + assets (.zip)<br><small>video-friendly</small></button></div></details>
+    <details class="menu"><summary>Export HTML ▾</summary><div><label>Values <select id="export-values"><option value="live">Current live values</option><option value="source">Source defaults</option></select></label><button id="export-single">Single HTML file<br><small>media embedded</small></button><button id="export-zip">HTML + assets (.zip)<br><small>video-friendly</small></button></div></details>
     <button class="primary" id="compile">Compile ↗</button>
   </div>
 </header>
@@ -29,12 +29,14 @@
     <div class="panelhead">
       <div class="tabs" role="tablist" aria-label="Left panel">
         <button role="tab" id="tab-source" aria-selected="true" aria-controls="editor">Source</button>
+        <button role="tab" id="tab-live" aria-selected="false" aria-controls="live-controls">Live <span id="live-count"></span></button>
         <button role="tab" id="tab-library" aria-selected="false" aria-controls="library">Library <span id="libcount"></span></button>
       </div>
       <span id="message">Ready</span>
     </div>
     <div class="project-files"><select id="source-file" aria-label="Source file"></select><button id="parent-source" hidden>Parent timeline</button><span id="source-note"></span></div>
     <textarea id="editor" spellcheck="false" aria-label="Qew source"></textarea>
+    <div id="live-controls" class="live-panel" role="tabpanel" aria-labelledby="tab-live" hidden></div>
     <div id="library" role="tabpanel" aria-labelledby="tab-library" hidden></div>
     <div id="problems" class="problems" hidden></div>
     <footer>Spaces for indentation · <kbd>⌘/Ctrl</kbd>+<kbd>Enter</kbd> compiles · Relative media paths resolve against the example folder, or use “Add media”. Drag from the Library tab onto the timeline.</footer>
@@ -62,6 +64,7 @@
 <dialog id="thumbdlg">
   <form method="dialog" class="dlg">
     <h3>Thumbnail</h3>
+    <label>Values <select id="thumb-values"><option value="live">Current live values</option><option value="source">Source defaults</option></select></label>
     <div class="row"><label>Time (s) <input type="number" id="thumb-at" min="0" step="0.1" value="0"></label>
       <label>Render with <select id="thumb-engine"><option value="browser">This browser</option><option value="server" disabled>Server (pixel-exact)</option></select></label>
       <label>Format <select id="thumb-format"><option value="png">PNG</option><option value="jpeg">JPEG</option></select></label>
@@ -73,6 +76,7 @@
 <dialog id="renderdlg">
   <form method="dialog" class="dlg">
     <h3>Render video</h3>
+    <label>Values <select id="render-values"><option value="live">Current live values</option><option value="source">Source defaults</option></select></label>
     <div class="row">
       <label>Render with <select id="render-engine"><option value="browser">This browser</option><option value="server" disabled>Server (ffmpeg)</option></select></label>
       <label>Format <select id="render-format"><option value="mp4">MP4 (H.264 + AAC)</option><option value="webm">WebM (VP9 + Opus)</option></select></label>

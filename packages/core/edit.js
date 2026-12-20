@@ -5,7 +5,7 @@
 //
 // Every operation re-parses and re-compiles the result and throws EditError if the edit would break a script that was
 // valid before, so a UI can never leave the text in an unparseable state. Lines are 1-based like error messages are.
-import { lexSpans, parse } from './parser.js';
+import { lexSpans, parse, initialValueSpan } from './parser.js';
 import { compileTimeline } from './timeline.js';
 import { seconds, isTime } from './time.js';
 
@@ -485,5 +485,21 @@ export function addDisplay(text, { path, module = 'component', start = 0, params
   raw.push(`at ${fmtTime(start, { bpm })}`, `  display ${alias} as ${instance}`, ...values);
   const result = { text: raw.join(o.eol), line, instance };
   parse(result.text); // Includes need the project loader for semantic validation, but syntax is checked here.
+  return result;
+}
+
+/** Write per-instance JSON initial values in the main source, preserving other lines and comments. */
+export function setInitialValues(text, values) {
+  const doc = parse(text), o = outline(text), raw = [...o.raw];
+  for (const [name, value] of Object.entries(values)) {
+    if (!/^[A-Za-z_][\w-]*(?:\.[A-Za-z_][\w-]*)*$/.test(name)) bad(`invalid runtime variable name '${name}'`);
+    const initial = doc.initials.find(item => item.name === name);
+    if (initial) {
+      const line = raw[initial.line - 1], span = initialValueSpan(line);
+      raw[initial.line - 1] = line.slice(0, span.start) + JSON.stringify(value) + line.slice(span.end);
+    } else raw.push(`initial ${name} ${JSON.stringify(value)}`);
+  }
+  const result = { text: raw.join(o.eol) };
+  parse(result.text);
   return result;
 }

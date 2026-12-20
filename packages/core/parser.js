@@ -26,6 +26,21 @@ export function lexSpans(s) {
   }
   return out;
 }
+/** Locate the JSON value on an initial line, ignoring a trailing comment outside JSON strings. */
+export function initialValueSpan(raw) {
+  const prefix = /^\s*initial\s+\S+\s+/.exec(raw);
+  if (!prefix) throw new Error('initial needs a variable name and JSON value');
+  const start = prefix[0].length;
+  let quoted = false, escaped = false, end = raw.length;
+  for (let i = start; i < raw.length; i++) {
+    const ch = raw[i];
+    if (quoted) { if (escaped) escaped = false; else if (ch === '\\') escaped = true; else if (ch === '"') quoted = false; }
+    else if (ch === '"') quoted = true;
+    else if (ch === '#' && (i + 1 === raw.length || /\s/.test(raw[i + 1]))) { end = i; break; }
+  }
+  while (end > start && /\s/.test(raw[end - 1])) end--;
+  return { start, end };
+}
 const isQuoted = t => t?.startsWith('"');
 function str(tok, line) {
   if (!isQuoted(tok)) return tok;
@@ -270,7 +285,7 @@ export function parse(source, { module = false } = {}) {
   const doc = {
     title: 'Untitled', bpm: 85, key: 'Am', seed: 'fixed', duration: 120,
     width: 1920, height: 1080, fps: 30, pools: {}, tracks: {}, names: {}, nodes: [],
-    decls: [], includes: [], sequences: {}, css: [],
+    decls: [], includes: [], sequences: {}, css: [], initials: [],
   };
   const stack = [{ indent: -1, type: 'root', nodes: doc.nodes }];
   const register = (node, line) => {
@@ -318,6 +333,16 @@ export function parse(source, { module = false } = {}) {
       if (op !== 'param' || words.length !== 3 || !DECL_NAME.test(words[1]) || words[1].includes('.')) fail(line, "expected 'param NAME VALUE' under display");
       if (parent.node.params.some(p => p.name === words[1])) fail(line, `duplicate param '${words[1]}'`);
       parent.node.params.push({ name: words[1], value: valueOf(words[2], line), line });
+      continue;
+    }
+    if (op === 'initial') {
+      if (parent.type !== 'root' || module) fail(line, "'initial' belongs at the top level of the main file");
+      if (!DECL_NAME.test(words[1] || '')) fail(line, "expected a variable name after 'initial'");
+      if (doc.initials.some(item => item.name === words[1])) fail(line, `duplicate initial value '${words[1]}'`);
+      let value;
+      try { const span = initialValueSpan(raw); value = JSON.parse(raw.slice(span.start, span.end)); }
+      catch { fail(line, "expected a JSON value after the initial variable name"); }
+      doc.initials.push({ name: words[1], value, line });
       continue;
     }
     if (op === 'const' || op === 'param' || op === 'var') {

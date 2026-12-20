@@ -6,3 +6,4 @@ export { buildTimeline, compileTimeline, seedFor, TIMELINE_FORMAT, TIMELINE_VERS
 export { link, typeOf, joinPath } from './link.js';
 export { evaluate, clipLevels, mediaPosition } from './evaluator.js';
 export { mixdown, audioSources, SAMPLE_RATE } from './mixdown.js';
+export { withVariableValues } from './variables.js';

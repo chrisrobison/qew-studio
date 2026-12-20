@@ -6,6 +6,7 @@
 //   * `$ref` and `${ref}` substituted as *typed values in the token stream* (never as text before parsing),
 //   * runtime variables kept as bindings (`bind` templates) with their initial values listed in `variables`,
 //   * names, tracks, pools and media paths qualified by instance and by the file that declared them.
+import { checkedVariableValue } from './variables.js';
 import { QewError, fail } from './time.js';
 import { buildClip, REF_TOKEN, INTERP, DEFAULT_TRACK } from './parser.js';
 import { boundText } from './evaluator.js';
@@ -54,6 +55,17 @@ export function link(doc, { params = {} } = {}) {
   registerVars(ctx, root);
   const nodes = expandNodes(ctx, doc.nodes, root, null);
   for (const run of ctx.pending) run();
+  // Entry-file defaults address the final namespace, so instances of a shared file can start differently.
+  const declarations = { variables: Object.fromEntries([...ctx.vars].map(([name, entry]) => [name, { type: entry.type, value: entry.value }])) };
+  for (const initial of doc.initials ?? []) {
+    try { const value = checkedVariableValue(declarations, initial.name, initial.value); ctx.vars.get(initial.name).value = value; }
+    catch (err) { E(initial.line, err.message); }
+  }
+  const refreshBindings = list => { for (const node of list) {
+    if (node.bind) node.value = boundText(node.bind, name => ctx.vars.get(name)?.value);
+    if (node.children) refreshBindings(node.children);
+  } };
+  refreshBindings(nodes);
 
   // Event names are file-global (after qualification): rebuild the registry and reject collisions.
   const names = {};
@@ -326,7 +338,7 @@ function expandDisplay(ctx, n, scope) {
     registerVars(ctx, inner);
     const wrapped = wrap(expandNodes(ctx, mod.doc.nodes, inner, scope.file), n.line, scope.file);
     wrapped.component = { name: scope.namePrefix + inst, module: n.module, file: mod.file,
-      ownerFile: scope.file, line: n.line, trackPrefix: inner.trackPrefix,
+      ownerFile: scope.file, line: n.line, trackPrefix: inner.trackPrefix, variablePrefix: inner.varPrefix,
       params: Object.fromEntries([...overrides].map(([key, v]) => [key, v.value])) };
     return wrapped;
   } finally { ctx.depth--; }

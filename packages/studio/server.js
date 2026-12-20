@@ -101,7 +101,7 @@ export async function startStudio({ root = process.cwd(), port = 0, host = '127.
         const format = b.format === 'jpeg' ? 'jpeg' : 'png', at = num(b.at ?? 0, 'at', 0, 1e6);
         const out = join(outDir, `thumb-${randomBytes(4).toString('hex')}.${format === 'jpeg' ? 'jpg' : 'png'}`);
         try {
-          await renderStill({ source, baseDir: dir, root: base, output: out, at, format, seed: b.seed, sources: b.sources, allowMissing: true });
+          await renderStill({ source, baseDir: dir, root: base, output: out, at, format, seed: b.seed, sources: b.sources, variables: b.variables, allowMissing: true });
           res.writeHead(200, { 'Content-Type': format === 'jpeg' ? 'image/jpeg' : 'image/png', 'Cache-Control': 'no-store' });
           createReadStream(out).on('close', () => rm(out, { force: true })).pipe(res);
         } catch (e) { await rm(out, { force: true }); throw Object.assign(e, { status: e.status ?? 422 }); }
@@ -122,7 +122,7 @@ export async function startStudio({ root = process.cwd(), port = 0, host = '127.
         try {
           let last = 0;
           const r = await renderVideo({
-            source, baseDir: dir, root: base, output: path, fps, crf, audio: b.audio !== false, seed: b.seed, sources: b.sources, allowMissing: false, signal: ctl.signal,
+            source, baseDir: dir, root: base, output: path, fps, crf, audio: b.audio !== false, seed: b.seed, sources: b.sources, variables: b.variables, allowMissing: false, signal: ctl.signal,
             onProgress: ({ frame, frames, time }) => { const now = Date.now(); if (now - last > 150 || frame === frames) { last = now; send({ type: 'progress', frame, frames, time }); } },
           });
           files.set(name, { path, type: FORMATS[format] });

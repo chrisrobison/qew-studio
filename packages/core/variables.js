@@ -1,5 +1,7 @@
-// Live values belong to a player, never to its reusable Timeline IR. Clone at the API boundary so
-// callers and event listeners cannot change a running composition by mutating a supplied object.
+import { boundText } from './evaluator.js';
+
+// Validated JSON state shared by source defaults, live player values and frozen output timelines.
+// Clone at API boundaries so callers cannot change state by mutating a supplied object.
 export function copyVariableValue(value, seen = new Set()) {
   if (value === null || typeof value === 'string' || typeof value === 'boolean') return value;
   if (typeof value === 'number' && Number.isFinite(value)) return value;
@@ -25,4 +27,14 @@ export function checkedVariableValue(timeline, name, value) {
   const actual = value === null ? 'null' : Array.isArray(value) ? 'array' : typeof value;
   if (actual !== expected) throw new TypeError(`Variable '${name}' expects ${expected}, got ${actual}`);
   return copyVariableValue(value);
+}
+
+/** Freeze a validated set of live values into an independent, renderer-ready timeline. */
+export function withVariableValues(timeline, values = {}) {
+  if (!values || Array.isArray(values) || typeof values !== 'object') throw new TypeError('Variable values must be an object keyed by variable name');
+  const checked = Object.fromEntries(Object.entries(values).map(([name, value]) => [name, checkedVariableValue(timeline, name, value)]));
+  const snapshot = structuredClone(timeline);
+  for (const [name, value] of Object.entries(checked)) snapshot.variables[name].value = value;
+  for (const clip of snapshot.clips) if (clip.bind) clip.text = boundText(clip.bind, name => snapshot.variables[name]?.value);
+  return snapshot;
 }

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+* **Studio Live tab:** typed variable controls grouped by component instance, validation, source-default reset, and live overrides preserved across compatible recompiles without restarting unchanged previews.
+* **Named states:** save, restore, delete, import and download copied variable maps; persist per project in browser storage and `<entry>.states.json` in project ZIPs. Folder import restores state definitions without automatically applying a look. Restore validates all values before changing playback.
+* **Make defaults:** the selected state becomes an undoable main-source edit using `initial NAME JSON`. Entry-file defaults apply after include expansion, support instance-specific values and JSON objects/lists, and leave shared component files and current on-air values intact.
+* **Current-state output:** HTML exports, browser/server thumbnails and video renders offer Current live values or Source defaults. Jobs own a frozen timeline and local-media URLs. Added the pure `withVariableValues` helper and `variables` options on Node output functions and server requests; tests compare rendered frames with their captured live-state thumbnails.
+
 * **Live variables:** `set(name, value)`, `get(name)`, `variables` snapshots and `variablechange` on the renderer, player element and playground. Bound text updates in place while media and the clock continue. Values are validated and copied, isolated per player, retained across seeking/looping and reset on load; canvas frames use the current evaluation too.
 * **Components shelf:** drag/click reusable lower thirds, scrolling tickers and LIVE bugs into Studio, or reuse an already-displayed project component. Source includes and unique display instances are written into the script with editable parameters; portable source/asset packages, shared edits and project undo are preserved.
 * **Broadcast components example:** a multi-file gallery composition uses the same three component sources as the shelf. Its live controls update guest names, role, ticker and LIVE status; source experiments configure instance parameters. Added a rendered thumbnail and tests for file loading, insertion, reuse, parameter editing, runtime isolation and exported bundles.
