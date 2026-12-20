@@ -173,7 +173,7 @@ test('timeline editor', { skip: SKIP, timeout: 120_000 }, async t => {
     assert.equal(await page.eval(`window.qewStudio.editor.selected`), 10);
     const names = await page.eval(`fetch('/examples/index.json').then(r => r.json()).then(l => l.map(e => e.file))`);
     for (const f of names) {
-      const r = await page.eval(`(async () => { const src = await (await fetch('/examples/${f}')).text(); T.load(src);
+      const r = await page.eval(`(async () => { const src = await (await fetch('/examples/${f}')).text(); await window.qewStudio.setSource(src, new URL('/examples/${f}', location.href).href, '${f}');
         const clips = T.$$('.clip'); const errs = [];
         for (const c of clips.slice(0, 6)) { const r = c.getBoundingClientRect(); T.fire('pointerdown', r.left + 4, r.top + 4, c); T.fire('pointerup', r.left + 4, r.top + 4); if (!T.$('#inspector .ihead')) errs.push('no inspector'); }
         return { n: clips.length, errs }; })()`);

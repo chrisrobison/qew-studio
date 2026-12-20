@@ -453,3 +453,37 @@ export function setDisplayParam(text, line, name, value) {
   } else if (value != null) raw.splice(node.last + 1, 0, ' '.repeat(node.indent + 2) + `param ${name} ${value}`);
   return finish(text, o, raw, { line });
 }
+
+/** Add a reusable component, reusing an existing include and giving every display a unique instance name. */
+export function addDisplay(text, { path, module = 'component', start = 0, params = {} }, { bpm = 85 } = {}) {
+  const doc = parse(text), o = outline(text), raw = [...o.raw];
+  if (!/^[A-Za-z_]\w*$/.test(module) || !Number.isFinite(start) || start < 0) bad('a component needs a valid module name and non-negative start');
+  const names = new Set([...doc.includes.map(i => i.alias), ...doc.decls.map(d => d.name), ...Object.keys(doc.sequences), ...Object.keys(doc.names)]);
+  const displays = new Set();
+  const walk = nodes => { for (const n of nodes) { if (n.op === 'display') displays.add(n.instance ?? n.module); if (n.children) walk(n.children); } };
+  walk(doc.nodes);
+  const existing = doc.includes.find(i => i.path === path && i.alias);
+  let alias = existing?.alias ?? module, n = 2;
+  if (!existing) {
+    while (names.has(alias)) alias = `${module}${n++}`;
+    const last = doc.includes.at(-1);
+    raw.splice(last ? last.line : 0, 0, `include ${quote(path)} as ${alias}`);
+  }
+  let instance = alias, count = 2;
+  while (displays.has(instance) || names.has(instance) && instance !== alias) instance = `${alias}${count++}`;
+  const values = Object.entries(params).map(([name, value]) => {
+    if (!/^[A-Za-z_]\w*$/.test(name)) bad(`invalid parameter name '${name}'`);
+    let token;
+    if (value && typeof value === 'object' && '$time' in value && isTime(value.$time)) token = value.$time;
+    else if (typeof value === 'string') token = quote(value);
+    else if (typeof value === 'boolean' || typeof value === 'number' && Number.isFinite(value)) token = String(value);
+    else bad(`parameter '${name}' must be a scalar value or time`);
+    return `    param ${name} ${token}`;
+  });
+  if (raw.at(-1)?.trim()) raw.push('');
+  const line = raw.length + 2;
+  raw.push(`at ${fmtTime(start, { bpm })}`, `  display ${alias} as ${instance}`, ...values);
+  const result = { text: raw.join(o.eol), line, instance };
+  parse(result.text); // Includes need the project loader for semantic validation, but syntax is checked here.
+  return result;
+}

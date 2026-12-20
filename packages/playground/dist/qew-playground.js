@@ -1318,6 +1318,39 @@ function fetchReader(base, fetchImpl = globalThis.fetch) {
 return { loadDocument, compileProject, fetchReader };
 })();
 
+// --- runtime/variables.js
+const { copyVariableValue, variableDeclaration, checkedVariableValue } = (() => {
+// Live values belong to a player, never to its reusable Timeline IR. Clone at the API boundary so
+// callers and event listeners cannot change a running composition by mutating a supplied object.
+function copyVariableValue(value, seen = new Set()) {
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') return value;
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value !== 'object' || seen.has(value)) throw new TypeError('Variable values must be finite JSON values without cycles');
+  const prototype = Object.getPrototypeOf(value);
+  if (!Array.isArray(value) && prototype !== null && Object.getPrototypeOf(prototype) !== null) throw new TypeError('Variable objects must be plain objects');
+  seen.add(value);
+  try {
+    return Array.isArray(value) ? value.map(v => copyVariableValue(v, seen))
+      : Object.fromEntries(Object.entries(value).map(([key, v]) => [key, copyVariableValue(v, seen)]));
+  } finally { seen.delete(value); }
+}
+
+function variableDeclaration(timeline, name) {
+  if (typeof name !== 'string') throw new TypeError('A variable name must be a string');
+  if (!Object.hasOwn(timeline.variables ?? {}, name)) throw new RangeError(`Unknown runtime variable '${name}'`);
+  return timeline.variables[name];
+}
+
+function checkedVariableValue(timeline, name, value) {
+  const declaration = variableDeclaration(timeline, name);
+  const expected = declaration.type === 'array' ? 'array' : ['color', 'time'].includes(declaration.type) ? 'string' : declaration.type;
+  const actual = value === null ? 'null' : Array.isArray(value) ? 'array' : typeof value;
+  if (actual !== expected) throw new TypeError(`Variable '${name}' expects ${expected}, got ${actual}`);
+  return copyVariableValue(value);
+}
+return { copyVariableValue, variableDeclaration, checkedVariableValue };
+})();
+
 // --- runtime/mixer.js
 const { WebAudioMixer } = (() => {
 // Qew Web Runtime: Web Audio mixer for `audio` clips. Decodes each file once and plays it with
@@ -1504,6 +1537,7 @@ const { resolveMediaUrl, QewPlayer } = (() => {
 
 
 
+
 /** Clip source -> URL: an `assets` entry (full path, then file name) wins, otherwise the path resolves against baseUrl. */
 function resolveMediaUrl(src, { assets, baseUrl, baseURI } = {}) {
   if (assets) {
@@ -1560,6 +1594,7 @@ class QewPlayer {
     this._disposeAll();
     this.mixer?.stopAll();
     this.timeline = timeline;
+    this._variables = Object.create(null);
     this.order = new Map(timeline.clips.map((c, i) => [c.id, i]));
     const { width, height } = timeline.composition;
     this.stage.style.width = `${width}px`; this.stage.style.height = `${height}px`;
@@ -1569,6 +1604,20 @@ class QewPlayer {
     this.layout();
     this._render();
   }
+
+  /** Change a declared variable without changing the clock, media or compiled timeline. */
+  set(name, value) {
+    const next = checkedVariableValue(this.timeline, name, value), previous = this.get(name);
+    this._variables[name] = next;
+    this._render();
+    this.emit('variablechange', { name, value: copyVariableValue(next), previous });
+    return this;
+  }
+  get(name) {
+    const declaration = variableDeclaration(this.timeline, name);
+    return copyVariableValue(Object.hasOwn(this._variables, name) ? this._variables[name] : declaration.value);
+  }
+  get variables() { return Object.fromEntries(Object.keys(this.timeline.variables ?? {}).map(name => [name, this.get(name)])); }
 
   async play() {
     if (this.playing) return;
@@ -1628,7 +1677,7 @@ class QewPlayer {
   mediaElement(layerId) { const e = this.entries.get(layerId); return e && e.mounted && e.clip.type !== 'text' && e.clip.type !== 'audio' ? e.el : null; }
 
   _frameReady() {
-    for (const layer of evaluate(this.timeline, this.time).layers) {
+    for (const layer of evaluate(this.timeline, this.time, { variables: this._variables }).layers) {
       const e = this.entries.get(layer.id);
       if (!e || e.failed || e.gaveUp || layer.type === 'audio') continue;
       const m = e.media;
@@ -1792,7 +1841,7 @@ class QewPlayer {
   }
 
   _render(strict = false) {
-    const state = evaluate(this.timeline, this.time);
+    const state = evaluate(this.timeline, this.time, { variables: this._variables });
     const alive = new Set();
     this._waiting = false;
     const mixed = []; let paint = 0;
@@ -1809,6 +1858,7 @@ class QewPlayer {
       let e = this.entries.get(layer.id);
       if (!e) { e = this._create(this.timeline.clips[this.order.get(layer.id)]); this.entries.set(layer.id, e); }
       if (!e.mounted) { e.mounted = true; e.fresh = true; if (e.clip.type !== 'audio') this.stage.append(e.el); }
+      if (e.clip.type === 'text' && e.el.textContent !== layer.text) e.el.textContent = layer.text;
       if (e.clip.type !== 'audio') {
         e.el.style.opacity = String(layer.opacity);
         e.el.style.zIndex = String(paint++); // evaluate() lists layers in paint order: track layer, then start time
@@ -2386,6 +2436,18 @@ class QewPlaygroundElement extends HTMLElement {
   /** Base URL that relative media paths resolve against (default: the `.qew` file's folder, else the `base` attribute, else the page). */
   get baseUrl() { return this._baseUrl ?? document.baseURI; } set baseUrl(u) { this._baseUrl = u; }
 
+  set(name, value) {
+    if (!this._timeline) throw new Error('Compile a timeline before setting variables');
+    if (!this._player) this._createPlayer(this._timeline, this.baseUrl);
+    this._player.set(name, value); return this;
+  }
+  get(name) {
+    if (!this._timeline) throw new Error('Compile a timeline before reading variables');
+    if (!this._player) this._createPlayer(this._timeline, this.baseUrl);
+    return this._player.get(name);
+  }
+  get variables() { return this._player?.variables ?? Object.fromEntries(Object.entries(this._timeline?.variables ?? {}).map(([k, v]) => [k, structuredClone(v.value)])); }
+
   async play() { await this._ensurePlayer(); if (this._posterShown) { this._posterShown = false; this._player?.seek(0); } await this._player?.play(); this._sync(); }
   pause() { this._player?.pause(); this._wantPlay = false; this._sync(); }
   toggle() { return this.paused ? this.play() : this.pause(); }
@@ -2734,7 +2796,7 @@ class QewPlaygroundElement extends HTMLElement {
     this._media.clear();
     const p = this._player = new QewPlayer(this._stagebox, tl, { baseUrl: base, assets: this._assets, webAudio: this.hasAttribute('webaudio') });
     p.setMuted(this.muted);
-    for (const t of ['play', 'pause', 'seeked', 'timeupdate', 'stalled', 'resumed']) p.on(t, d => { this._sync(); this._emit(t, d); });
+    for (const t of ['play', 'pause', 'seeked', 'timeupdate', 'stalled', 'resumed', 'variablechange']) p.on(t, d => { this._sync(); this._emit(t, d); });
     p.on('ended', d => {
       this._sync(); this._emit('ended', d);
       if (this.loop) { p.seek(0); p.play().catch(() => {}); }

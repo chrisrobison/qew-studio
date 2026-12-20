@@ -159,7 +159,11 @@ test('every shipped example survives a no-op round-trip and a property edit', as
     const o = E.outline(src);
     assert.equal(o.raw.join(o.eol), src, f);
     const clip = o.nodes.find(n => n.kind === 'clip' && n.toks[1]?.text !== 'choose');
-    if (clip) { const r = E.setOption(src, clip.line, 'opacity', 0.9); compileTimeline(r.text); }
+    if (clip) {
+      const r = E.setOption(src, clip.line, 'opacity', 0.9);
+      const { compileProject } = await import('../packages/loader/loader.js');
+      await compileProject({ name: f, text: r.text }, { read: path => readFile(new URL('../examples/' + path, import.meta.url), 'utf8') });
+    }
   }
 });
 

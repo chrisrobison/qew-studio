@@ -207,6 +207,18 @@ export class QewPlaygroundElement extends HTMLElement {
   /** Base URL that relative media paths resolve against (default: the `.qew` file's folder, else the `base` attribute, else the page). */
   get baseUrl() { return this._baseUrl ?? document.baseURI; } set baseUrl(u) { this._baseUrl = u; }
 
+  set(name, value) {
+    if (!this._timeline) throw new Error('Compile a timeline before setting variables');
+    if (!this._player) this._createPlayer(this._timeline, this.baseUrl);
+    this._player.set(name, value); return this;
+  }
+  get(name) {
+    if (!this._timeline) throw new Error('Compile a timeline before reading variables');
+    if (!this._player) this._createPlayer(this._timeline, this.baseUrl);
+    return this._player.get(name);
+  }
+  get variables() { return this._player?.variables ?? Object.fromEntries(Object.entries(this._timeline?.variables ?? {}).map(([k, v]) => [k, structuredClone(v.value)])); }
+
   async play() { await this._ensurePlayer(); if (this._posterShown) { this._posterShown = false; this._player?.seek(0); } await this._player?.play(); this._sync(); }
   pause() { this._player?.pause(); this._wantPlay = false; this._sync(); }
   toggle() { return this.paused ? this.play() : this.pause(); }
@@ -555,7 +567,7 @@ export class QewPlaygroundElement extends HTMLElement {
     this._media.clear();
     const p = this._player = new QewPlayer(this._stagebox, tl, { baseUrl: base, assets: this._assets, webAudio: this.hasAttribute('webaudio') });
     p.setMuted(this.muted);
-    for (const t of ['play', 'pause', 'seeked', 'timeupdate', 'stalled', 'resumed']) p.on(t, d => { this._sync(); this._emit(t, d); });
+    for (const t of ['play', 'pause', 'seeked', 'timeupdate', 'stalled', 'resumed', 'variablechange']) p.on(t, d => { this._sync(); this._emit(t, d); });
     p.on('ended', d => {
       this._sync(); this._emit('ended', d);
       if (this.loop) { p.seek(0); p.play().catch(() => {}); }

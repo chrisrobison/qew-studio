@@ -14,6 +14,8 @@ import { createEditor } from './editor.js';
 import { attachHighlight } from './highlight.js';
 import { createLibrary } from './library.js';
 import { kindOf } from './media-kinds.js';
+import { addDisplay } from '../core/edit.js';
+import { COMPONENTS, loadComponent, componentPackage } from './components.js';
 import { ProjectSources, componentView, sourceRelativePath } from './project.js';
 
 const $ = s => document.querySelector(s);
@@ -24,6 +26,8 @@ const fmt = n => `${Math.floor(n / 60)}:${(n % 60).toFixed(1).padStart(4, '0')}`
 const num = n => +n.toFixed(2);
 
 let timeline = null, baseUrl = new URL('../../examples/', import.meta.url).href, wantTime = 0;
+let componentImports = new Map();
+const componentBundles = new Map();
 let project = new ProjectSources('', baseUrl), activeFile = '', activeComponent = null, compileGeneration = 0;
 const localMedia = new Map(); // file name -> File
 let blobUrls = {};
@@ -116,7 +120,7 @@ player.addEventListener('error', e => {
   if (d.line) div.onclick = () => gotoLine(d.line);
   box.append(div);
 });
-for (const t of ['timeupdate', 'play', 'pause', 'ended', 'seeked']) player.addEventListener(t, refresh);
+for (const t of ['timeupdate', 'play', 'pause', 'ended', 'seeked', 'variablechange']) player.addEventListener(t, refresh);
 
 function refresh() {
   if (!timeline) return;
@@ -126,7 +130,7 @@ function refresh() {
   $('#play').textContent = player.paused ? '▶ Play' : '❚❚ Pause';
   $('#playstate').textContent = player.ended ? 'Ended' : player.paused ? 'Paused' : 'Playing';
   tle.placePlayhead();
-  const layers = evaluate(timeline, t).layers;
+  const layers = evaluate(timeline, t, { variables: player.variables }).layers;
   $('#detail').replaceChildren(...(layers.length ? layers : [null]).map(l => {
     const d = document.createElement('div');
     d.innerHTML = l ? '' : 'No active clips';
@@ -148,9 +152,9 @@ $('#seek').oninput = e => player.seek(+e.target.value);
 // in the source become one step each time they are compiled.
 let lastText = null, internalEdit = false;
 const past = [], future = [];
-const snapshot = () => ({ sources: project.snapshot(), file: activeFile, component: activeComponent });
+const snapshot = () => ({ sources: project.snapshot(), file: activeFile, component: activeComponent, imports: [...componentImports] });
 function restore(state) {
-  project.restore(state.sources); activeFile = state.file; activeComponent = state.component;
+  project.restore(state.sources); componentImports = new Map(state.imports ?? []); activeFile = state.file; activeComponent = state.component;
   editor.value = project.get(activeFile) ?? ''; tle.selected = null;
   internalEdit = true; try { compile(); } finally { internalEdit = false; }
 }
@@ -168,7 +172,7 @@ function editingTimeline() {
 const localOrigin = () => timeline?.components?.find(c => c.id === activeComponent)?.start ?? 0;
 const tle = createEditor({
   timelineEl: $('#timeline'), inspectorEl: $('#inspector'), toolbarEl: $('#tltools'), history,
-  isComponent: () => !!activeFile, getTimeline: editingTimeline, getText: () => editor.value, getTime: () => Math.max(0, player.currentTime - localOrigin()), seek: t => player.seek(t + localOrigin()),
+  onComponent: addComponent, isComponent: () => !!activeFile, getTimeline: editingTimeline, getText: () => editor.value, getTime: () => Math.max(0, player.currentTime - localOrigin()), seek: t => player.seek(t + localOrigin()),
   notify: (text, isError) => msg(text, isError), reveal: gotoLine, knownMedia: () => [...localMedia.keys()].map(path => sourceRelativePath(path, activeFile)), openSource,
   assetForSource: a => a.source ? { ...a, source: sourceRelativePath(a.source, activeFile) } : a,
   getAsset: id => library.get(id), onFiles: async files => addLocalFiles(files),
@@ -216,7 +220,7 @@ editor.addEventListener('keyup', e => { if (e.key.startsWith('Arrow') || e.key =
 // --- files ---------------------------------------------------------------------------------------------
 function setSource(text, base, name) {
   editor.value = text; baseUrl = base; project = new ProjectSources(text, base, name); activeFile = ''; activeComponent = null;
-  history.reset(); tle.selected = null; folderMedia = []; const result = compile(); loadFolderMedia(); return result;
+  componentImports = new Map(); history.reset(); tle.selected = null; folderMedia = []; const result = compile(); loadFolderMedia(); return result;
 }
 async function loadExample(name) {
   const entry = EXAMPLES.find(e => e.file === name);
@@ -267,7 +271,7 @@ async function openProjectFiles(files) {
     localMedia.set(relative, f); blobUrls[relative] = URL.createObjectURL(f);
   }
   $('#mediacount').textContent = `(${localMedia.size})`;
-  editor.value = project.get(); history.reset(); tle.selected = null; folderMedia = []; $('#exdesc').hidden = true;
+  editor.value = project.get(); componentImports = new Map(); history.reset(); tle.selected = null; folderMedia = []; $('#exdesc').hidden = true;
   await compile();
 }
 $('#open').onchange = async e => { await openProjectFiles([...e.target.files]); e.target.value = ''; };
@@ -320,6 +324,45 @@ const library = createLibrary({
   onAdd: a => tle.ops.addAsset(a),
   onFiles: files => { try { addLocalFiles(files); } catch (err) { msg(err.message, true); } },
 });
+async function addComponent(asset, at = {}) {
+  const target = project, file = activeFile;
+  if (!await compile() || target !== project || file !== activeFile) return false;
+  msg(`Loading ${asset.label}…`);
+  try {
+    if (!asset.projectFile && !componentBundles.has(asset.id)) componentBundles.set(asset.id, loadComponent(asset).catch(err => { componentBundles.delete(asset.id); throw err; }));
+    const bundle = asset.projectFile ? null : await componentBundles.get(asset.id);
+    if (target !== project) return false;
+    if (file !== activeFile) { msg('Component insertion cancelled after switching source files'); return false; }
+    // The user may have typed while the files loaded. Keep those edits and validate them first.
+    if (!await compile() || target !== project || file !== activeFile) return false;
+    const before = snapshot(), addedAssets = [];
+    let entry = asset.projectFile ?? componentImports.get(asset.id);
+    try {
+      if (!entry || project.get(entry) == null) {
+        const plan = componentPackage(project, asset, bundle, [...localMedia.keys()]); entry = plan.entry;
+        for (const [path, text] of plan.files) project.set(path, text);
+        for (const [path, blob] of plan.assets) {
+          localMedia.set(path, new File([blob], path.split('/').pop(), { type: blob.type }));
+          blobUrls[path] = URL.createObjectURL(blob); addedAssets.push(path);
+        }
+        componentImports.set(asset.id, entry);
+      }
+      const view = editingTimeline(), start = Math.max(0, Math.min(at.start ?? player.currentTime - localOrigin(), view.composition.duration - .05));
+      const result = addDisplay(editor.value, { path: sourceRelativePath(entry, activeFile), module: asset.module, start, params: asset.params }, { bpm: timeline.composition.bpm });
+      past.push(before); future.length = 0; internalEdit = true;
+      editor.value = result.text;
+      if (compile() !== true) throw new Error($('#message').textContent);
+      tle.select(result.line); $('#mediacount').textContent = `(${localMedia.size})`;
+      msg(`Added ${asset.label} · edit its parameters in the inspector`);
+      return true;
+    } catch (err) {
+      if (past.at(-1) === before) past.pop();
+      restore(before);
+      for (const path of addedAssets) { URL.revokeObjectURL(blobUrls[path]); delete blobUrls[path]; localMedia.delete(path); }
+      throw err;
+    } finally { internalEdit = false; }
+  } catch (err) { msg(`Could not add component: ${err.message}`, true); return false; }
+}
 const urlFor = source => blobUrls[source] ?? blobUrls[source.split('/').pop()] ?? new URL(source, baseUrl).href;
 function refreshLibrary() {
   const by = new Map(), used = new Set();
@@ -327,6 +370,15 @@ function refreshLibrary() {
   for (const c of timeline?.clips ?? []) if (c.source) { used.add(c.source); put(c.source, c.type === 'text' ? null : c.type, { origin: 'script' }); }
   for (const [path, f] of localMedia) put(path, kindOf(f.name) ?? f.type.split('/')[0], { origin: 'local', size: f.size });
   for (const f of folderMedia) put(f.path, f.kind, { origin: 'folder', size: f.size });
+  const components = new Map();
+  for (const component of timeline?.components ?? []) if (!components.has(component.file)) {
+    const params = Object.fromEntries(Object.entries(component.params).map(([name, value]) => [name,
+      typeof value === 'string' && /^\d+(?:\.\d+)?(?:ms|s|m|h|bars?)$/.test(value) ? { $time: value } : value]));
+    components.set(component.file, { id: `component-project:${component.file}`, kind: 'component', projectFile: component.file,
+      module: component.module.replace(/[^\w]/g, '_'), label: `Project: ${component.file.split('/').pop().replace(/\.qew$/, '')}`,
+      sample: 'Project component', description: `Reuse ${component.file} with its own parameters`, duration: component.end - component.start, params });
+  }
+  library.setComponents([...COMPONENTS, ...components.values()]);
   library.setItems([...by.values()]);
   library.setUsed(used);
   $('#libcount').textContent = library.count ? `(${library.count})` : '';
@@ -568,7 +620,7 @@ $('#render-go').onclick = async () => {
 };
 
 // Test hook: lets browser tests drive Studio without synthesizing clicks.
-window.qewStudio = { editor: tle, history, player, compile, library, addLocalFiles, get timeline() { return timeline; }, setSource, openSource, openProjectFiles, get project() { return project; }, get activeFile() { return activeFile; } };
+window.qewStudio = { editor: tle, history, player, compile, library, addLocalFiles, addComponent, get timeline() { return timeline; }, setSource, openSource, openProjectFiles, get project() { return project; }, get activeFile() { return activeFile; } };
 window.qewStudio.setMixer = setMixer; Object.defineProperty(window.qewStudio, 'server', { get: () => caps });
 await loadExampleList();
 const wanted = new URLSearchParams(location.search).get('example'); // deep link from the examples gallery

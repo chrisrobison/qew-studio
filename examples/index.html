@@ -46,6 +46,7 @@ footer{max-width:1200px;margin:0 auto;padding:0 24px 48px;color:var(--muted);fon
 .close{background:none;border:1px solid var(--edge);color:var(--muted);border-radius:7px;padding:3px 10px;font:inherit;font-size:13px;cursor:pointer;display:none;margin-left:auto}
 .card.open .close{display:inline-block}
 .bodyhead{display:flex;gap:10px;align-items:baseline}
+.live-values{display:flex;flex-wrap:wrap;gap:10px;align-items:end;margin-top:12px;padding:12px;border:1px solid var(--edge,#313947);border-radius:8px}.live-values label{display:grid;gap:4px;flex:1 1 200px;font-size:12px}.live-values input{width:100%;box-sizing:border-box;padding:8px;background:#10151e;color:#e8edf5;border:1px solid #313947;border-radius:5px}.live-values button{font:inherit;padding:8px 12px;background:#252d3b;color:#e8edf5;border:1px solid #3b485c;border-radius:6px;cursor:pointer}.live-values button[type=submit]{background:#e7b958;color:#15191f;border-color:#e7b958;font-weight:700}.live-values button:disabled{opacity:.5;cursor:default}.live-values output{font-size:12px;width:100%}
 .live qew-playground{--radius:10px}
 .card.open .tags{margin-bottom:4px}
 </style>
@@ -89,6 +90,29 @@ function setOpen(card, e, on) {
   if (e.features?.includes('webaudio')) pg.setAttribute('webaudio', '');
   pg.experiments = e.experiments ?? [];
   live.append(pg);
+  if (e.liveControls?.length) {
+    const form = el('form', { className: 'live-values', ariaLabel: 'Live broadcast controls' });
+    const inputs = e.liveControls.map(control => {
+      const input = el('input', { type: 'text', value: control.value, name: control.name });
+      form.append(el('label', {}, el('span', { textContent: control.label }), input));
+      return input;
+    });
+    const apply = el('button', { type: 'submit', textContent: 'Update on air', disabled: true });
+    const reset = el('button', { type: 'button', textContent: 'Reset live values', disabled: true });
+    const status = el('output', { ariaLive: 'polite', textContent: 'Guest fields update the first name card; headline and status apply throughout.' });
+    form.append(apply, reset, status); live.append(form);
+    const ready = () => { apply.disabled = reset.disabled = !pg.timeline || !pg.valid || !e.liveControls.every(control => Object.hasOwn(pg.timeline.variables ?? {}, control.name)); };
+    pg.addEventListener('compile', ready); pg.ready.then(ready);
+    form.onsubmit = event => {
+      event.preventDefault();
+      try { for (const input of inputs) pg.set(input.name, input.value); status.textContent = 'Updated live'; }
+      catch (err) { status.textContent = err.message; }
+    };
+    reset.onclick = () => {
+      for (const input of inputs) { const initial = pg.timeline.variables[input.name].value; input.value = initial; pg.set(input.name, initial); }
+      status.textContent = 'Live values reset';
+    };
+  }
 }
 function open(name, { scroll = true, hash = true } = {}) {
   const e = list.find(x => nameOf(x) === name); if (!e) return;

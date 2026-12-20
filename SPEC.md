@@ -390,14 +390,26 @@ at 0s
 
 `evaluate(timeline, t, context)`: `context.variables` maps variable names to current values and overrides the IR's initial values. The
 result depends only on `(timeline, t, context)`: no clock, DOM or network is consulted, and a context is never retained between calls.
-The runtime side (live data binding, `player.set`, event logs, replay) is not implemented; see §9.
+The player supplies its current variable overrides to evaluation. Live text updates through `set` are implemented below; event logs and deterministic replay remain deferred.
+
+### 10.5 Live player variables
+
+`QewPlayer`, `<qew-player>` and `<qew-playground>` expose `set(name, value)`, `get(name)` and a `variables` snapshot. Names must match a declared runtime variable in the IR, including its instance prefix (`guest.name`, `ticker.headline`); object members are replaced by setting the declared object variable as a whole. `set` returns the player for chaining. It throws before changing state for unknown names (`RangeError`) or incompatible types (`TypeError`). Strings represent the language’s string, color and time values; numbers must be finite. Arrays and plain objects must contain finite, acyclic JSON values. Values, snapshots and event payloads are copied at the API boundary.
+
+Updates redraw bound text immediately, without recompiling, replacing media elements or advancing/seeking the clock. Values apply to future clips too, survive pause/seek/loop, and reset on timeline load. Every successful update emits `variablechange` with `{ name, value, previous }`. A player’s overrides never mutate the shared Timeline IR or another player. `evaluate` remains a pure function of its explicit context. The canvas frame source paints that same evaluation result when its player has live overrides.
+
+Runtime changes do not rewrite Qew source or enter source undo history. Normal exports/renders use the source’s initial values; capturing the current runtime state as a new source or replay log remains future work.
+
+### 10.6 Components shelf
+
+Studio’s Library includes built-in lower-third, ticker and LIVE badge components sourced from `examples/components/`, and project tiles for components already displayed in the timeline. Adding one inserts a file include (reused when present) and a uniquely named display at the playhead/drop time. Parameter overrides are written as typed Qew values. Built-ins are packaged with their referenced local sources and assets under a free project path, preserving relative paths; they never overwrite existing source buffers or imported assets. Subsequent instances reuse the imported source, while project tiles reuse the current shared source. A source-file switch while an import loads cancels that insertion. Undo restores the source buffers and instance registry; imported media remain available like other added media.
 
 ## 9. Proposed (not implemented)
 
 * Fade and crossfade curves beyond linear/equal-power; per-clip audio effects; `pan` for a video's soundtrack.
 * Text: alignment, background boxes, per-letter animation; interaction triggers.
-* **Deferred (not scheduled).** The rest of the original v0.5 plan was set aside to keep the language small: `region` and a shared styling system, shapes, `marquee`, generic `animate` with keyframes, `duration infinite` and recurring schedules, independent component timelines, the runtime variable API on `<qew-player>` (`set`/`update`/`component`/`trigger`/events), `when`/`transition`, clock binding, event-log replay, transparent export, a control panel, and a set of correctness changes. What v0.5 does include is §10 (values, sequences, includes) and the Studio Library.
-* Studio: a presets shelf of whole sequences or components.
+* **Deferred (not scheduled).** The rest of the original v0.5 plan was set aside to keep the language small: `region` and a shared styling system, shapes, `marquee`, generic `animate` with keyframes, `duration infinite` and recurring schedules, independent component timelines, runtime batch updates, component/trigger APIs and event-log orchestration, `when`/`transition`, clock binding, event-log replay, transparent export, a control panel, and a set of correctness changes. What v0.5 does include is §10 (values, sequences, includes) and the Studio Library.
+* Studio: presets of whole sequences (the Components shelf is implemented).
 * GIF/image-sequence render targets, hardware-accelerated encoding, parallel frame rendering.
 * Uploading browser-only media to the render server; render queues and multiple concurrent renders.
 

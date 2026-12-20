@@ -1,0 +1,15 @@
+# A reusable lower third. Parameters set each instance; live variables can change its text while playing.
+param person "Name Surname"
+param role "Guest contributor"
+param hold 6s
+param nameSize 64
+param roleSize 36
+var name $person
+var roleLine $role
+track plate layer 3
+track name layer 4
+track role layer 5
+at 0s
+  image "../media/solid-navy.png" on track plate position 0% 84.3% width 55% height 18% fit fill opacity 0.9 duration $hold fade in 300ms out 300ms
+  text $name on track name position 5% 76% size $nameSize weight bold outline "#000" 2 duration $hold fade in 300ms out 300ms
+  text $roleLine on track role position 5% 84% size $roleSize weight 300 color "#f1d9aa" duration $hold fade in 500ms out 300ms

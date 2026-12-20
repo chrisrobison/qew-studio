@@ -2,6 +2,7 @@
 // Depends only on Qew Core's evaluator and the DOM. All timeline decisions come from evaluate(); this
 // file only maps that state onto <video>/<audio>/<img>/<div> elements and keeps media in sync.
 import { evaluate, mediaPosition } from '../core/evaluator.js';
+import { copyVariableValue, variableDeclaration, checkedVariableValue } from './variables.js';
 import { clamp } from '../core/time.js';
 import { WebAudioMixer } from './mixer.js';
 import { boxSpec, textSpec, scrollX, textBaseCss } from './layout.js';
@@ -62,6 +63,7 @@ export class QewPlayer {
     this._disposeAll();
     this.mixer?.stopAll();
     this.timeline = timeline;
+    this._variables = Object.create(null);
     this.order = new Map(timeline.clips.map((c, i) => [c.id, i]));
     const { width, height } = timeline.composition;
     this.stage.style.width = `${width}px`; this.stage.style.height = `${height}px`;
@@ -71,6 +73,20 @@ export class QewPlayer {
     this.layout();
     this._render();
   }
+
+  /** Change a declared variable without changing the clock, media or compiled timeline. */
+  set(name, value) {
+    const next = checkedVariableValue(this.timeline, name, value), previous = this.get(name);
+    this._variables[name] = next;
+    this._render();
+    this.emit('variablechange', { name, value: copyVariableValue(next), previous });
+    return this;
+  }
+  get(name) {
+    const declaration = variableDeclaration(this.timeline, name);
+    return copyVariableValue(Object.hasOwn(this._variables, name) ? this._variables[name] : declaration.value);
+  }
+  get variables() { return Object.fromEntries(Object.keys(this.timeline.variables ?? {}).map(name => [name, this.get(name)])); }
 
   async play() {
     if (this.playing) return;
@@ -130,7 +146,7 @@ export class QewPlayer {
   mediaElement(layerId) { const e = this.entries.get(layerId); return e && e.mounted && e.clip.type !== 'text' && e.clip.type !== 'audio' ? e.el : null; }
 
   _frameReady() {
-    for (const layer of evaluate(this.timeline, this.time).layers) {
+    for (const layer of evaluate(this.timeline, this.time, { variables: this._variables }).layers) {
       const e = this.entries.get(layer.id);
       if (!e || e.failed || e.gaveUp || layer.type === 'audio') continue;
       const m = e.media;
@@ -294,7 +310,7 @@ export class QewPlayer {
   }
 
   _render(strict = false) {
-    const state = evaluate(this.timeline, this.time);
+    const state = evaluate(this.timeline, this.time, { variables: this._variables });
     const alive = new Set();
     this._waiting = false;
     const mixed = []; let paint = 0;
@@ -311,6 +327,7 @@ export class QewPlayer {
       let e = this.entries.get(layer.id);
       if (!e) { e = this._create(this.timeline.clips[this.order.get(layer.id)]); this.entries.set(layer.id, e); }
       if (!e.mounted) { e.mounted = true; e.fresh = true; if (e.clip.type !== 'audio') this.stage.append(e.el); }
+      if (e.clip.type === 'text' && e.el.textContent !== layer.text) e.el.textContent = layer.text;
       if (e.clip.type !== 'audio') {
         e.el.style.opacity = String(layer.opacity);
         e.el.style.zIndex = String(paint++); // evaluate() lists layers in paint order: track layer, then start time

@@ -39,10 +39,10 @@ export class CanvasPainter {
   }
 
   /** Paint the state at time t. `media(layerId)` returns the element showing a video/image layer. */
-  paint(t, media) {
+  paint(t, media, context = {}) {
     const { width: W, height: H } = this.timeline.composition, ctx = this.ctx;
     ctx.globalAlpha = 1; ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
-    for (const layer of evaluate(this.timeline, t).layers) { // paint order: track layer, then start time
+    for (const layer of evaluate(this.timeline, t, context).layers) { // paint order: track layer, then start time
       if (layer.type === 'audio' || layer.opacity <= 0) continue;
       const clip = this.clips.get(layer.id);
       if (layer.type === 'text') this._text(clip, layer);
@@ -99,7 +99,7 @@ export class CanvasPainter {
     c.clearRect(0, 0, comp.width, comp.height);
     c.font = `${t.italic ? 'italic ' : ''}${t.weight} ${t.size}px ${t.family}`;
     c.textBaseline = 'alphabetic'; c.textAlign = t.align === 'center' ? 'center' : t.align;
-    const plan = wrapPlan(clip.text, t.maxWidth, s => c.measureText(s).width);
+    const plan = wrapPlan(layer.text, t.maxWidth, s => c.measureText(s).width);
     const lh = t.size * t.lineHeight, m = c.measureText('Mg');
     // the browser's text layout rounds font ascent/descent to whole pixels before centring the line box
     const asc = Math.round(m.fontBoundingBoxAscent ?? t.size * 0.9), desc = Math.round(m.fontBoundingBoxDescent ?? t.size * 0.25);
@@ -131,7 +131,7 @@ export function createFrameSource(timeline, { baseUrl, assets, document: doc = g
   const painter = new CanvasPainter(timeline, { canvas, document: doc });
   return {
     player, painter, canvas: painter.canvas,
-    async frame(t) { await player.renderAt(t, { paint: false, timeout }); return painter.paint(player.currentTime, id => player.mediaElement(id)); },
+    async frame(t) { await player.renderAt(t, { paint: false, timeout }); return painter.paint(player.currentTime, id => player.mediaElement(id), { variables: player.variables }); },
     destroy() { player.destroy(); host.remove(); },
   };
 }

@@ -1,0 +1,10 @@
+# Independent text for each station bug instance.
+param station "QEW 24"
+param hold 24s
+param fontSize 44
+var label "● LIVE"
+track label layer 9
+track station layer 10
+at 0s
+  text $label on track label position top-left size $fontSize weight bold color "#ff4d4d" outline "#000" 3 duration $hold
+  text $station on track station position top-right size $fontSize weight bold outline "#000" 3 duration $hold

@@ -159,6 +159,11 @@ export class QewPlayerElement extends HTMLElement {
     } finally { if (gen === this._gen) this._loading = false; }
   }
 
+  /** Live variables are scoped to this player and reset when another timeline is loaded. */
+  set(name, value) { if (!this._player) throw new Error('Load a timeline before setting variables'); this._player.set(name, value); return this; }
+  get(name) { if (!this._player) throw new Error('Load a timeline before reading variables'); return this._player.get(name); }
+  get variables() { return this._player?.variables ?? {}; }
+
   async play() { if (this._player) await this._player.play(); }
   pause() { this._player?.pause(); }
   seek(t) { this._player?.seek(t); this._updateUi(); }
@@ -168,7 +173,7 @@ export class QewPlayerElement extends HTMLElement {
     const p = this._player = new QewPlayer(this._stage, timeline, { baseUrl: base, assets, webAudio: this.hasAttribute('webaudio') });
     p.setMuted(this.muted); if (this._vol != null) p.setVolume(this._vol);
     const fwd = type => p.on(type, d => { this._updateUi(); this.dispatchEvent(new CustomEvent(type, { detail: d })); });
-    ['play', 'pause', 'seeked', 'timeupdate', 'stalled', 'resumed'].forEach(fwd);
+    ['play', 'pause', 'seeked', 'timeupdate', 'stalled', 'resumed', 'variablechange'].forEach(fwd);
     this._stalled = false; p.on('stalled', () => { this._stalled = true; }); p.on('resumed', () => { this._stalled = false; });
     p.on('ended', d => {
       this._updateUi();

@@ -174,3 +174,5 @@ aside.show-library .project-files{display:none}
 .component-row{background:#222838}.component-toggle{border:0;background:none;color:var(--fg);text-align:left;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .component-clip{position:absolute;top:3px;height:24px;border:1px solid #a58bd1;background:#493763;border-radius:4px;padding:3px 6px;font-size:11px;overflow:hidden;white-space:nowrap;cursor:grab;box-sizing:border-box}
 .component-child .tlabel{background:#191e2b}.external-clip{cursor:pointer;border-style:dashed}.component-params{display:grid;gap:6px;padding:10px 0}
+.ltile.component .thumb{background:linear-gradient(135deg,#313352,#182a3b);color:#e7b958;font-size:18px;font-weight:700}
+.ltile.component{border-color:#655987}

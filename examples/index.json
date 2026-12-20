@@ -582,5 +582,67 @@
     "seek": 1
    }
   ]
+ },
+ {
+  "file": "broadcast-components.qew",
+  "title": "Broadcast components",
+  "category": "Broadcast",
+  "thumbAt": 5,
+  "loop": false,
+  "description": "A real multi-file broadcast: reusable lower thirds, a scrolling ticker and a LIVE bug. Expand the groups in Studio or update their text live.",
+  "features": [
+   "include",
+   "display",
+   "parameters",
+   "live variables",
+   "scroll",
+   "shared sources"
+  ],
+  "liveControls": [
+   {
+    "name": "guest.name",
+    "label": "First guest name",
+    "value": "Maya Okafor"
+   },
+   {
+    "name": "guest.roleLine",
+    "label": "First guest role",
+    "value": "Harbour Authority spokesperson"
+   },
+   {
+    "name": "ticker.headline",
+    "label": "Headline",
+    "value": "BREAKING: The first ferry is arriving now   ◆   More news as it happens"
+   },
+   {
+    "name": "live.label",
+    "label": "Status",
+    "value": "● LIVE"
+   }
+  ],
+  "experiments": [
+   {
+    "label": "Change the station",
+    "hint": "A parameter configures this station bug instance; its shared source file stays the same.",
+    "edits": [
+     {
+      "find": "param station \"HARBOUR 24\"",
+      "replace": "param station \"QEW NEWS\""
+     }
+    ],
+    "seek": 5
+   },
+   {
+    "label": "Keep the first guest up longer",
+    "hint": "Only the guest instance changes. The expert reuses the same lower-third file with its own parameters.",
+    "edits": [
+     {
+      "find": "param hold 6s",
+      "replace": "param hold 8s"
+     }
+    ],
+    "seek": 9
+   }
+  ]
  }
 ]

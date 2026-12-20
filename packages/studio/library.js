@@ -2,6 +2,7 @@
 // timeline (or double-click it, or press Enter) and the editor writes the clip into the .qew source like any other edit.
 // UI only: it holds no timeline logic, and what travels in a drag is just an id that this module resolves, so nothing a
 // foreign page drags in can put text into the script.
+import { COMPONENTS } from './components.js';
 import { kindOf } from './media-kinds.js';
 
 export const ASSET_MIME = 'application/x-qew-asset';
@@ -31,7 +32,7 @@ export const PRESETS = [
     options: { position: 'bottom', size: 38, weight: 'bold', outline: { color: '#000000', width: 3 }, fade: { in: '300ms', out: '300ms' } } },
 ];
 
-const FILTERS = [['all', 'All'], ['image', 'Images'], ['video', 'Video'], ['audio', 'Audio'], ['text', 'Text']];
+const FILTERS = [['all', 'All'], ['image', 'Images'], ['video', 'Video'], ['audio', 'Audio'], ['text', 'Text'], ['component', 'Components']];
 const fmtDur = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 const fmtSize = n => n == null ? '' : n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(0)} KB` : `${(n / 1048576).toFixed(1)} MB`;
 
@@ -42,11 +43,11 @@ const fmtSize = n => n == null ? '' : n < 1024 ? `${n} B` : n < 1048576 ? `${(n 
  * @param {(files:File[]) => Promise<void>|void} [o.onFiles]  media files dropped on the panel or chosen with "Add files"
  * @param {object[]} [o.presets]
  */
-export function createLibrary({ root, onAdd, onFiles, presets = PRESETS }) {
+export function createLibrary({ root, onAdd, onFiles, presets = PRESETS, components = COMPONENTS }) {
   const items = new Map();       // id -> item (media only; presets live in `presets`)
   const tiles = new Map();       // id -> tile element
   let filter = 'all', query = '';
-  const assets = new Map(presets.map(p => [p.id, p]));
+  const assets = new Map([...presets, ...components].map(p => [p.id, p]));
 
   const search = h('input', { type: 'search', placeholder: 'Search the library', 'aria-label': 'Search the library', oninput: e => { query = e.target.value.trim().toLowerCase(); applyFilter(); } });
   const fileInput = h('input', { type: 'file', multiple: true, accept: 'video/*,audio/*,image/*', hidden: true,
@@ -55,12 +56,14 @@ export function createLibrary({ root, onAdd, onFiles, presets = PRESETS }) {
   const chips = FILTERS.map(([k, label]) => h('button', { type: 'button', class: `chip${k === filter ? ' on' : ''}`, 'data-f': k, onclick: () => { filter = k; chips.forEach(c => c.classList.toggle('on', c.dataset.f === k)); applyFilter(); } }, label));
   const mediaGrid = h('div', { class: 'lgrid', role: 'list', 'aria-label': 'Media' });
   const presetGrid = h('div', { class: 'lgrid', role: 'list', 'aria-label': 'Text styles' });
+  const componentGrid = h('div', { class: 'lgrid', role: 'list', 'aria-label': 'Components' });
+  const componentHead = h('h3', {}, 'Components');
   const empty = h('div', { class: 'lempty' }, 'No media yet. Drop images, video or audio here, or use “+ Add files”.');
   const mediaHead = h('h3', {}, 'Media'), presetHead = h('h3', {}, 'Text styles');
   const hint = h('div', { class: 'lhint' }, 'Drag onto the timeline, or double-click to add at the playhead.');
   root.classList.add('library');
   root.append(h('div', { class: 'ltools' }, search, addFiles, fileInput), h('div', { class: 'lchips' }, chips), hint,
-    mediaHead, mediaGrid, empty, presetHead, presetGrid);
+    componentHead, componentGrid, mediaHead, mediaGrid, empty, presetHead, presetGrid);
 
   // dropping files from the desktop onto the panel adds them to the library
   const hasFiles = e => [...(e.dataTransfer?.types ?? [])].includes('Files');
@@ -108,32 +111,49 @@ export function createLibrary({ root, onAdd, onFiles, presets = PRESETS }) {
     return el;
   }
   function presetTile(p) {
-    const add = h('button', { class: 'ladd', type: 'button', title: 'Add at the playhead', 'aria-label': `Add ${p.label} at the playhead`, onclick: e => { e.stopPropagation(); onAdd(p); } }, '+');
-    const el = h('div', { class: 'ltile text', role: 'listitem', tabindex: 0, draggable: 'true', 'data-id': p.id, title: `${p.label}: a text clip with this styling\nDrag to the timeline · double-click to add at the playhead` },
+    const add = h('button', { class: 'ladd', type: 'button', title: 'Add at the playhead', 'aria-label': `Add ${p.label} at the playhead`, onclick: e => { e.stopPropagation(); onAdd(assets.get(p.id)); } }, '+');
+    const el = h('div', { class: `ltile ${p.kind}`, role: 'listitem', tabindex: 0, draggable: 'true', 'data-id': p.id, title: `${p.label}: ${p.description ?? 'a text clip with this styling'}\nDrag to the timeline · double-click to add at the playhead` },
       h('div', { class: `thumb sample ${p.id.slice(7)}` }, h('span', {}, p.sample)), h('div', { class: 'lname' }, p.label), add);
     el.addEventListener('dragstart', e => dragStart(e, p.id));
-    el.addEventListener('dblclick', () => onAdd(p));
-    el.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target === el) { e.preventDefault(); onAdd(p); } });
+    el.addEventListener('dblclick', () => onAdd(assets.get(p.id)));
+    el.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target === el) { e.preventDefault(); onAdd(assets.get(p.id)); } });
     return el;
   }
   presetGrid.append(...presets.map(presetTile));
+  componentGrid.append(...components.map(presetTile));
 
   function applyFilter() {
     const match = el => {
-      const kind = el.classList.contains('text') ? 'text' : [...el.classList].find(c => ['image', 'video', 'audio'].includes(c));
+      const kind = el.classList.contains('component') ? 'component' : el.classList.contains('text') ? 'text' : [...el.classList].find(c => ['image', 'video', 'audio'].includes(c));
       return (filter === 'all' || filter === kind) && (!query || (el.textContent + ' ' + (el.title ?? '')).toLowerCase().includes(query));
     };
     let shown = 0;
     for (const el of tiles.values()) { const m = match(el); el.hidden = !m; if (m) shown++; }
-    for (const el of presetGrid.children) el.hidden = !match(el);
+    for (const el of [...presetGrid.children, ...componentGrid.children]) el.hidden = !match(el);
+    componentHead.hidden = componentGrid.hidden = ![...componentGrid.children].some(el => !el.hidden);
     const anyPreset = [...presetGrid.children].some(el => !el.hidden);
-    mediaHead.hidden = mediaGrid.hidden = filter === 'text';
+    mediaHead.hidden = mediaGrid.hidden = ['text', 'component'].includes(filter);
     presetHead.hidden = presetGrid.hidden = !anyPreset;
-    empty.hidden = shown > 0 || filter === 'text';
+    empty.hidden = shown > 0 || ['text', 'component'].includes(filter);
     empty.textContent = items.size ? 'Nothing matches.' : 'No media yet. Drop images, video or audio here, or use “+ Add files”.';
   }
 
   return {
+    /** Component tiles include built-ins and the displayed components already in this project. */
+    setComponents(list) {
+      const existing = new Map([...componentGrid.children].map(el => [el.dataset.id, el]));
+      const ids = new Set(list.map(item => item.id));
+      for (const item of components) if (!ids.has(item.id)) { assets.delete(item.id); existing.get(item.id)?.remove(); }
+      components = list;
+      let prev = null;
+      for (const item of components) {
+        assets.set(item.id, item);
+        const el = existing.get(item.id) ?? presetTile(item);
+        if (el.parentNode !== componentGrid || el.previousSibling !== prev) componentGrid.insertBefore(el, prev ? prev.nextSibling : componentGrid.firstChild);
+        prev = el;
+      }
+      applyFilter();
+    },
     /** Replace the media list. Tiles of items that stay are kept (no reloading of thumbnails); new ones are added in order. */
     setItems(list) {
       const ids = new Set(list.map(i => i.id));

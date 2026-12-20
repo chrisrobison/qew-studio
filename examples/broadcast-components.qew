@@ -1,0 +1,29 @@
+# Reuse three external Qew files. Expand their groups in Studio, then edit a shared source or instance parameters.
+show "Evening Report — reusable components"
+size 1920x1080
+fps 30
+duration 24s
+include "components/lower-third.qew" as lowerThird
+include "components/ticker.qew" as headlines
+include "components/live-bug.qew" as stationBug
+track video layer 0
+at 0s
+  video "media/reporter.mp4" on track video duration 24s loop fit cover volume 0
+  audio "media/music.mp3" on track music volume 0.2 fade in 2s out 2s
+  display stationBug as live
+    param station "HARBOUR 24"
+    param hold 24s
+  display headlines as ticker
+    param text "HARBOUR: New ferry service opens today   ◆   WEATHER: Clear skies through the weekend   ◆   TRANSIT: Harbour line back to full service"
+    param hold 24s
+    param speed 240
+at 2.5s
+  display lowerThird as guest
+    param person "Maya Okafor"
+    param role "Harbour Authority spokesperson"
+    param hold 6s
+at 12s
+  display lowerThird as expert
+    param person "Dr. Ilan Peretz"
+    param role "Transport economist, Northwind University"
+    param hold 7s

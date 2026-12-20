@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { compileTimeline, evaluate } from '../packages/core/index.js';
+import { compileFile } from '../packages/loader/node.js';
 import { resolveFromDisk } from '../packages/export/assets.js';
 
 const DIR = new URL('../examples/', import.meta.url).pathname;
@@ -21,7 +22,7 @@ test('index.json lists every .qew file in examples/ exactly once', () => {
 
 for (const e of index) {
   test(`example ${e.file}: compiles without warnings and all media exist`, async () => {
-    const tl = compileTimeline(readFileSync(join(DIR, e.file), 'utf8'), { seed: 'test' });
+    const { timeline: tl } = await compileFile(join(DIR, e.file), { seed: 'test' });
     assert.deepEqual(tl.warnings, [], 'no compiler warnings');
     assert.ok(tl.clips.length > 0);
     const { missing } = await resolveFromDisk(tl, DIR);

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+* **Live variables:** `set(name, value)`, `get(name)`, `variables` snapshots and `variablechange` on the renderer, player element and playground. Bound text updates in place while media and the clock continue. Values are validated and copied, isolated per player, retained across seeking/looping and reset on load; canvas frames use the current evaluation too.
+* **Components shelf:** drag/click reusable lower thirds, scrolling tickers and LIVE bugs into Studio, or reuse an already-displayed project component. Source includes and unique display instances are written into the script with editable parameters; portable source/asset packages, shared edits and project undo are preserved.
+* **Broadcast components example:** a multi-file gallery composition uses the same three component sources as the shelf. Its live controls update guest names, role, ticker and LIVE status; source experiments configure instance parameters. Added a rendered thumbnail and tests for file loading, insertion, reuse, parameter editing, runtime isolation and exported bundles.
+
 * Browser includes: `<qew-player>` and `<qew-playground>` load nested same-origin Qew files, compile one parent-clock timeline, and report source-aware include errors. The classic bundles include the loader; HTML exports remain precompiled.
 * Studio components: collapsed, expandable groups show nested child tracks. Instance timing and parameter controls edit the parent; opening child source gives a local-time editor and updates all instances. The source-file selector includes definitions-only files, and undo/redo spans the project.
 * Studio projects: import folders with relative source/media paths, save the active source, or download all source buffers and referenced local assets as a project ZIP. Server renders and thumbnails receive edited include buffers without writing them to disk.

@@ -305,10 +305,11 @@ export function createEditor(o) {
     edit(() => E.addClip(o.getText(), { type, text: 'New text', source: known[0] ?? `media/${type}.${{ video: 'mp4', audio: 'mp3', image: 'jpg' }[type]}`, start, track, duration: type === 'text' ? 3 : 4 }, { bpm: bpm() }), `Add ${type}`);
   }
   /**
-   * Add a library asset ({kind: image|video|audio|text, source | text, options, duration, label}) as a clip.
+   * Add a library asset ({kind: image|video|audio|text|component, source | text, options, duration, label}) as a clip.
    * at.start defaults to the playhead; at.track is honoured only when its kind fits the asset (audio on audio tracks, the rest on visual ones).
    */
   function addAsset(a, at = {}) {
+    if (a?.kind === 'component') return o.onComponent?.(a, { start: Math.max(0, at.start ?? o.getTime()) });
     a = o.assetForSource?.(a) ?? a;
     const type = a?.kind;
     if (!['image', 'video', 'audio', 'text'].includes(type)) return false;
@@ -352,7 +353,7 @@ export function createEditor(o) {
       try { list = await o.onFiles([...e.dataTransfer.files]); } catch (err) { return o.notify(`Could not add the dropped files: ${err.message}`, true); }
     }
     let t = at.start;
-    for (const a of list) { if (!addAsset(a, { start: t, track: at.track })) break; t += a.duration > 0 ? a.duration : 4; }
+    for (const a of list) { if (!await addAsset(a, { start: t, track: at.track })) break; t += a.duration > 0 ? a.duration : 4; }
   });
   function addFade() {
     const sel = selected != null ? clipByLine(selected) : null, track = sel?.track ?? tl().tracks.at(-1)?.id;

@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
+import { compileProject } from '../packages/loader/loader.js';
 import { compileTimeline } from '../packages/core/index.js';
 import { encodeSource, decodeSource, buildFragment, parseFragment, putHandoff, takeHandoff, externalMedia, MAX_FRAGMENT } from '../packages/playground/share.js';
 import { applyExperiment } from '../packages/playground/experiments.js';
@@ -53,7 +54,7 @@ test('diagnostics carry line and a best-effort column', () => {
   assert.match(where(d), /^Line 4, column \d+$/);
 });
 
-test('every guided experiment in the manifest applies and still compiles cleanly', () => {
+test('every guided experiment in the manifest applies and still compiles cleanly', async () => {
   let n = 0;
   for (const e of LIST) {
     assert.ok(e.experiments?.length, `${e.file} needs at least one suggested experiment`);
@@ -64,9 +65,10 @@ test('every guided experiment in the manifest applies and still compiles cleanly
       const r = applyExperiment(src, x);
       assert.ok(r.ok, `${e.file} "${x.label}": missing ${JSON.stringify(r.missing)}`);
       assert.notEqual(r.source, src, `${e.file} "${x.label}" changes the source`);
-      const tl = compileTimeline(r.source, { seed: 'test' });
+      const compileExample = text => compileProject({ name: e.file, text }, { seed: 'test', read: async path => readFileSync(`${ROOT}examples/${path}`, 'utf8') }).then(r => r.timeline);
+      const tl = await compileExample(r.source);
       assert.deepEqual(tl.warnings, [], `${e.file} "${x.label}" compiles without warnings`);
-      assert.notEqual(JSON.stringify(tl), JSON.stringify(compileTimeline(src, { seed: 'test' })), `${e.file} "${x.label}" changes the compiled composition (not just a comment)`);
+      assert.notEqual(JSON.stringify(tl), JSON.stringify(await compileExample(src)), `${e.file} "${x.label}" changes the compiled composition (not just a comment)`);
       if (x.seek != null) assert.ok(x.seek >= 0 && x.seek <= tl.composition.duration, `${e.file} "${x.label}" seek is inside the composition`);
     }
   }

@@ -1,0 +1,11 @@
+# A headline shared across the show. player.set("ticker.headline", "...") changes the live text.
+param text "HEADLINES: Your latest update goes here   ◆   More news as it happens"
+param hold 24s
+param speed 240
+param fontSize 38
+var headline $text
+track plate layer 6
+track headline layer 7
+at 0s
+  image "../media/solid-navy.png" on track plate position 50% 101% width 100% height 9% fit fill opacity 0.95 duration $hold
+  text $headline on track headline position bottom size $fontSize weight bold scroll $speed duration $hold

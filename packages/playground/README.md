@@ -63,6 +63,8 @@ pg.diagnostics;                 // [{ severity: 'error'|'warning'|'info', line, 
 pg.valid;                       // did the current source compile?
 pg.timeline;                    // last good timeline (SPEC.md §5), kept while the source has errors
 pg.play(); pg.pause(); pg.toggle(); pg.seek(3.5); pg.restart();
+pg.set('ticker.headline', 'Breaking news'); // updates bound text without recompiling
+pg.get('ticker.headline'); pg.variables;    // values and snapshots are copied
 pg.currentTime; pg.duration; pg.paused; pg.loop = true; pg.muted = true;
 pg.reset();                     // back to the original source (undoable with Ctrl/⌘+Z)
 await pg.compile();             // true on success; async when includes need loading
@@ -71,7 +73,7 @@ pg.copy(); pg.download(); await pg.share(); await pg.openInStudio();
 pg.experiments = [{ label: 'Longer title', hint: '…', seek: 2, edits: [{ find: 'duration 4s', replace: 'duration 8s', all: false }] }];
 ```
 
-Events (all `CustomEvent`s): `compile` `{ ok, diagnostics }`, `change` `{ source }`, `diagnostics`, `play`, `pause`, `seeked`, `timeupdate`, `ended`, `mediaerror`, `experiment`, `error`.
+Events (all `CustomEvent`s): `compile` `{ ok, diagnostics }`, `change` `{ source }`, `diagnostics`, `play`, `pause`, `seeked`, `timeupdate`, `ended`, `mediaerror`, `experiment`, `variablechange` `{ name, value, previous }`, `error`.
 
 Parts for styling: `root toolbar source editor diagnostics view screen controls timeline experiments`. CSS custom properties on the element:
 `--bg --pane --edge --fg --fg2 --accent --ok --bad --warn --ed --radius`.
@@ -87,6 +89,8 @@ Parts for styling: `root toolbar source editor diagnostics view screen controls 
 * **Performance.** Nothing is compiled or loaded until the element is near the viewport; it pauses when scrolled away. Removing the element destroys the player, media elements, audio context, observers and timers.
 
 ## Limits
+
+Live updates use declared `var` names, including component prefixes. They persist across pause/seek/loop and reset on a changed timeline. `set()` returns the playground and validates the declared type; unknown names and invalid/non-JSON values throw. The source and share/download links keep their initial values.
 
 Nested includes load relative to each declaring file and must use HTTP(S) on the entry file’s origin. `load()` and `ready` wait for include compilation; the last good preview survives errors. Editing included source files is available in Studio’s source-file selector and component groups.
 
